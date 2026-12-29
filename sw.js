@@ -1,6 +1,6 @@
 /* Guarda la app para abrirla sin internet. Los datos no pasan por aquí.
    Al publicar cambios, sube el número de VERSION. */
-const VERSION = 'rfpanel-app-6';
+const VERSION = 'rfpanel-app-7';
 const ARCHIVOS = ['./', 'index.html', 'estilos.css', 'nucleo.js', 'app.js', 'manifest.webmanifest', 'img/logo.webp', 'img/rf-fuego.webp', 'img/icono-512.png', 'img/icono-192.png', 'img/favicon.png', 'img/widget-recordatorios.webp', 'img/widget-calendario.webp', 'img/widget-chat.webp',
   'fuentes/montserrat-latin-wght-normal.woff2', 'fuentes/montserrat-latin-ext-wght-normal.woff2'];
 self.addEventListener('install', e => e.waitUntil(caches.open(VERSION).then(c => c.addAll(ARCHIVOS.map(a => new Request(a, { cache: 'reload' })))).then(() => self.skipWaiting())));

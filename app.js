@@ -229,12 +229,22 @@
     return `<dl class="tot num"><div><dt>Vencido</dt><dd class="${Object.keys(t.v).length ? 'rojo' : ''}">${s(t.v)}</dd></div><div><dt>Por cobrar este mes</dt><dd>${s(t.p)}</dd></div><div><dt>Recibido este mes</dt><dd class="verde">${s(t.r)}</dd></div></dl>`;
   }
 
+  // Repositorio privado y llave. Sale en la entrada, en Inicio y en Ajustes.
+  const formaDatos = enDialogo => {
+    const con = RF.conexion(), no = window.RF_DEMO ? 'disabled' : '';
+    return `<form data-f="github" ${enDialogo ? 'class="una"' : ''}>${enDialogo ? '<h2>Conectar los datos</h2>' : ''}${no ? '<p class="aviso">Aquí solo se muestra. En la app publicada, en estos campos van el repositorio y la llave.</p>' : ''}
+      <label class="campo"><span>Repositorio privado</span><input name="repo" required ${no} autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ANDYGU444/nombre-del-repositorio" value="${esc(con ? con.repo : '')}"><small>El de los datos, no el de la app.</small></label>
+      <label class="campo"><span>${con ? 'Cambiar la llave de GitHub' : 'Llave de GitHub (API key o token)'}</span><input name="token" type="password" required ${no} autocomplete="off" placeholder="github_pat_…"><small>Se guarda solo en este dispositivo. Dale permiso únicamente a ese repositorio.</small></label>
+      <details><summary>¿Cómo consigo la llave?</summary><ol><li>En GitHub: tu foto, Settings, Developer settings, Personal access tokens, Fine-grained tokens, Generate new token.</li><li>Repository access: «Only select repositories» y elige el de los datos.</li><li>Permissions, Repository permissions, Contents: «Read and write».</li><li>Genera la llave y cópiala: GitHub la muestra una sola vez.</li></ol></details>
+      <p class="error" role="alert"></p><div class="${enDialogo ? 'acc' : ''}">${enDialogo ? '<button type="button" class="b" data-x="cerrar">Cancelar</button>' : ''}<button class="b pri" ${no}>Conectar</button></div></form>`;
+  };
+
   const VISTAS = {
     inicio() {
       const p = RF.panel(), l = RF.pendientes(p, ui.inicio === 'mio' ? yo : null, limite());
       const nada = !['clientes', 'proyectos', 'cobros', 'tareas', 'fechas'].some(k => Object.keys(p[k]).length);
       const ult = mensajes(RF.mesChat()).at(-1);
-      return `${puedeInstalar() ? '<div class="cinta inst"><span>Instala RF Panel y ábrelo como cualquier otra app.</span><span class="fila"><button class="b pri min" data-a="instalar">Instalar</button><button class="lnk" data-a="noInstalar">Ahora no</button></span></div>' : ''}<div class="cab"><h1>${fLarga(hoy())}</h1><div class="fila"><button class="b" data-a="nuevo" data-t="tarea">Nueva tarea</button><a class="b pri" href="#recordatorios">Recordatorio</a></div></div>
+      return `${puedeInstalar() ? '<div class="cinta inst"><span>Instala RF Panel y ábrelo como cualquier otra app.</span><span class="fila"><button class="b pri min" data-a="instalar">Instalar</button><button class="lnk" data-a="noInstalar">Ahora no</button></span></div>' : ''}${RF.conexion() ? '' : '<div class="cinta inst datos"><span>Los datos están solo en este dispositivo. Conecta el repositorio privado para compartirlos.</span><button class="b pri min" data-a="conectarDatos">Conectar con la llave</button></div>'}<div class="cab"><h1>${fLarga(hoy())}</h1><div class="fila"><button class="b" data-a="nuevo" data-t="tarea">Nueva tarea</button><a class="b pri" href="#recordatorios">Recordatorio</a></div></div>
       <section class="equipo" aria-label="Avance de hoy">${carril(yo)}${carril(otro())}</section>
       <div class="dosc"><section class="sec"><div class="cab"><h2>Atender primero</h2>${pest('inicio', [['mio', 'Lo mío'], ['todo', 'De los dos']], ui.inicio)}</div>
       ${l.length ? `<ul class="lista">${l.map(filaAtender).join('')}</ul>` : `<div class="vacio"><p>${nada ? 'Todavía no hay nada guardado. Empieza con un cliente o una tarea, o mira cómo se ve con datos de ejemplo.' : `Nada vence en los próximos ${limite()} días.`}</p>${nada ? '<div class="fila"><button class="b" data-a="ejemplo">Cargar ejemplo</button></div>' : ''}</div>`}
@@ -331,15 +341,14 @@
       return `<div class="aj"><div class="cab"><h1>Ajustes</h1><button class="b" data-a="salir">Cerrar sesión</button></div>
       <section class="sec s-datos"><h2>Datos compartidos</h2><p class="suave" id="sincTxt" style="margin-top:8px"></p>
       ${con ? `<div class="fila" style="margin-top:14px"><button class="b" data-a="sincronizar">Sincronizar ahora</button><button class="b mal" data-a="desconectar">Desconectar este dispositivo</button></div>` : ''}
-      <form data-f="github"><label class="campo"><span>Repositorio privado</span><input name="repo" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ANDYGU444/rf-panel-datos" value="${esc(con ? con.repo : '')}"></label>
-      <label class="campo"><span>${con ? 'Cambiar la llave de acceso' : 'Llave de acceso (token)'}</span><input name="token" type="password" required autocomplete="off" placeholder="github_pat_…"><small>Se guarda solo en este dispositivo. Dale permiso únicamente a ese repositorio.</small></label><p class="error" role="alert"></p><div><button class="b pri">Conectar</button></div></form></section>
+      ${formaDatos()}</section>
       <section class="sec"><h2>Cambiar contraseña</h2><form data-f="clave"><input type="text" name="u" autocomplete="username" value="${yo}" hidden><label class="campo"><span>Contraseña actual</span><input name="a" type="password" required autocomplete="current-password"></label><label class="campo"><span>Contraseña nueva</span><input name="n" type="password" required minlength="6" autocomplete="new-password"><small>Mínimo 6 caracteres.</small></label><label class="campo"><span>Repite la nueva</span><input name="r" type="password" required autocomplete="new-password"></label><p class="error" role="alert"></p><div><button class="b pri">Cambiar contraseña</button></div></form>
       <p class="suave chico" style="margin-top:18px">Si ${otroN} olvidó la suya, puedes devolverla a la de prueba. <button class="lnk" data-a="restablecer">Restablecer la de ${otroN}</button></p></section>
       <section class="sec"><h2>Avisos</h2><form data-f="avisos"><div class="tres"><label class="campo"><span>Lo de mañana</span><input name="avV" type="time" value="${RF.horarios(m).v}"><small>El día anterior</small></label><label class="campo"><span>Lo de hoy</span><input name="avM" type="time" value="${RF.horarios(m).m}"><small>Al empezar el día</small></label><label class="campo"><span>Lo que te falta</span><input name="avC" type="time" value="${RF.horarios(m).c}"><small>Para cerrar la jornada</small></label></div><label class="campo"><span>Mostrar en «Atender primero» lo que vence en (días)</span><input name="dias" type="number" min="1" max="30" step="1" required value="${limite()}"></label><label class="campo"><span>Mi WhatsApp</span><input name="wa" type="tel" value="${esc(m.wa)}" placeholder="8888 8888"></label><label class="campo"><span>Mi correo</span><input name="correo" type="email" value="${esc(m.correo)}"></label><p class="error" role="alert"></p><div><button class="b pri">Guardar avisos</button></div></form>
       <div class="g">${nativo ? '<p class="suave">Los avisos llegan a este celular aunque la app esté cerrada.</p><div class="fila"><button class="b" data-a="permiso">Permitir notificaciones</button></div>' : `<p class="suave">${noti === 'granted' ? 'Las notificaciones están activas aquí. Llegan mientras RF Panel está abierto, aunque sea en segundo plano.' : noti === 'denied' ? 'Las notificaciones están bloqueadas. Actívalas en los permisos del navegador para esta página.' : noti === 'no' ? 'Este navegador no permite notificaciones. En iPhone, instala primero la app.' : 'Recibe un aviso en este dispositivo cuando algo está por vencer o te escriben.'}</p>${noti === 'default' ? '<div><button class="b" data-a="notificar">Activar notificaciones</button></div>' : ''}`}</div></section>
       <section class="sec s-instalar"><h2>Instalar la app</h2><p class="suave" style="margin-top:8px">${instalada() ? 'Ya la estás usando instalada.' : 'Queda con su ícono y se abre como cualquier otra app, en celular o computadora. En Android y computadora, mantén presionado el ícono (o usa clic derecho) para ir directo a recordatorios, calendario o chat.'}</p>${instalada() ? '' : '<div style="margin-top:12px"><button class="b pri" data-a="instalar">Instalar</button></div>'}</section>
       ${galeria()}<section class="sec s-respaldo"><h2>Respaldo</h2><p class="suave" style="margin-top:8px">Descarga una copia de clientes, cobros, tareas y chat, o recupera una anterior.</p><div class="fila" style="margin-top:12px"><button class="b" data-a="exportar">Descargar respaldo</button><button class="b" data-a="importar">Recuperar respaldo</button><input type="file" id="archivo" accept=".json,application/json" hidden></div>${hayEjemplo() ? '<div style="margin-top:14px"><button class="b mal" data-a="quitarEjemplo">Borrar datos de ejemplo</button></div>' : ''}</section>
-      <section class="sec s-pie"><p class="suave chico">RF Panel, versión 2.2</p><p class="baja" style="margin:10px 0"><a class="lnk" href="img/rf-fuego.webp" download="logo-rf-fuego.webp">Descargar logo animado</a> <a class="lnk" style="margin-left:14px" href="img/icono-512.png" download="logo-rf.png">Descargar logo fijo</a></p></section></div>`;
+      <section class="sec s-pie"><p class="suave chico">RF Panel, versión 2.3</p><p class="baja" style="margin:10px 0"><a class="lnk" href="img/rf-fuego.webp" download="logo-rf-fuego.webp">Descargar logo animado</a> <a class="lnk" style="margin-left:14px" href="img/icono-512.png" download="logo-rf.png">Descargar logo fijo</a></p></section></div>`;
     }
   };
 
@@ -444,7 +453,7 @@
     const u = sel || (RF.lee('ultimo') === 'Jordi' ? 'jordi' : 'andy');
     app.innerHTML = `<div class="entrada"><div class="marca">${logo('RF Creative Studio')}</div><div class="caja"><h1>RF Panel</h1><p class="suave" style="margin-top:8px">El trabajo del estudio, en un solo lugar.</p>
     <form data-f="entrar"><fieldset class="quien"><legend class="campo" style="margin-bottom:8px"><span>¿Quién entra?</span></legend>${['andy', 'jordi'].map(k => `<label><input type="radio" name="u" value="${k}" ${k === u ? 'checked' : ''}><b>${esc(usu(k).nombre)}</b><span class="chico suave">${esc(usu(k).area)}</span></label>`).join('')}</fieldset>
-    <label class="campo"><span>Contraseña</span><input name="clave" type="password" required autocomplete="current-password"></label><label class="op"><input type="checkbox" name="rec" ${nativo ? 'checked' : ''}> Mantener la sesión en este dispositivo</label><p class="error" role="alert"></p><div><button class="b pri">Entrar</button></div></form>${firma}</div></div>`;
+    <label class="campo"><span>Contraseña</span><input name="clave" type="password" required autocomplete="current-password"></label><label class="op"><input type="checkbox" name="rec" ${nativo ? 'checked' : ''}> Mantener la sesión en este dispositivo</label><p class="error" role="alert"></p><div><button class="b pri">Entrar</button></div></form>${RF.conexion() ? '' : '<p class="suave chico conecta">¿Primera vez en este dispositivo? <button class="lnk" data-a="conectarDatos">Conectar los datos con la llave</button></p>'}${firma}</div></div>`;
   }
 
   function pintarVista(nueva) {
@@ -473,7 +482,7 @@
     const e = RF.estado(), con = RF.conexion(), fase = con ? e.fase : 'local';
     const t = { local: 'Solo en este dispositivo', enviando: 'Sincronizando', listo: 'Al día', sinred: 'Sin internet', error: 'No se pudo sincronizar' }[fase];
     app.querySelectorAll('.sinc').forEach(b => { b.className = 'sinc ' + fase; $('span', b).textContent = t; b.title = e.error || ''; });
-    const s = $('#sincTxt'); if (s) s.textContent = !con ? 'Ahora mismo todo queda solo en este dispositivo. Conecta el repositorio privado para que Andy y Jordi vean lo mismo. La guía LEEME trae los pasos.' : e.error || (e.ultima ? `Conectado a ${con.repo}. Última sincronización: ${hora(e.ultima)}` : `Conectando con ${con.repo}.`);
+    const s = $('#sincTxt'); if (s) s.textContent = !con ? 'Ahora mismo todo queda solo en este dispositivo. Conecta el repositorio privado para que Andy y Jordi vean lo mismo. Los pasos están aquí abajo.' : e.error || (e.ultima ? `Conectado a ${con.repo}. Última sincronización: ${hora(e.ultima)}` : `Conectando con ${con.repo}.`);
   }
 
   /* ---------- Avisos ---------- */
@@ -570,7 +579,7 @@
     quitarEjemplo: async () => { if (await confirmar('¿Borrar los datos de ejemplo?', 'Lo que ustedes crearon se conserva.', 'Borrar')) { RF.cambiar('panel', p => { for (const c of COLS) for (const [i, x] of Object.entries(p[c])) if (x.ejemplo) delete p[c][i]; }); toast('Ejemplo borrado'); pintarVista(true); } },
     avisarWa: () => abrirUrl(urlWa(usu(otro()).wa, textoAviso(otro()))),
     avisarCorreo: () => { location.href = `mailto:${encodeURIComponent(usu(otro()).correo).replace('%40', '@')}?subject=${encodeURIComponent('Pendientes de RF')}&body=${encodeURIComponent(textoAviso(otro()))}`; },
-    sincronizar: () => { if (!RF.conexion()) { location.hash = '#ajustes'; return; } RF.sincronizar().then(() => { const e = RF.estado(); toast(e.error || 'Todo al día', !!e.error); }); },
+    sincronizar: () => { if (!RF.conexion()) return ACC.conectarDatos(); RF.sincronizar().then(() => { const e = RF.estado(); toast(e.error || 'Todo al día', !!e.error); }); },
     desconectar: async () => { if (await confirmar('¿Desconectar este dispositivo?', 'Los datos siguen en GitHub y en este dispositivo, pero deja de actualizarse.', 'Desconectar')) { RF.desconectar(); avisarNativo(true); pintarVista(true); } },
     restablecer: async () => { const u = otro(); if (await confirmar(`¿Restablecer la contraseña de ${nom(u)}?`, `Vuelve a ser la de prueba. ${nom(u)} debe cambiarla al entrar.`, 'Restablecer')) { const s = RF.semilla().usuarios[u]; RF.cambiar('panel', p => { p.usuarios[u].sal = s.sal; p.usuarios[u].hash = s.hash; }); toast('Contraseña restablecida'); } },
     notificar: async () => { await Notification.requestPermission(); revisarAvisos(); pintarVista(true); },
@@ -578,6 +587,7 @@
       if (instalar) { const i = instalar; instalar = null; await i.prompt(); return pintarVista(true); }
       await confirmar('Instalar RF Panel', esIOS ? 'En Safari, toca Compartir y luego «Agregar a pantalla de inicio».' : 'Abre el menú del navegador (los tres puntos) y toca «Instalar app» o «Agregar a pantalla principal».', 'Entendido', true);
     },
+    conectarDatos: () => { dlg.innerHTML = formaDatos(true); $('[data-x=cerrar]', dlg).addEventListener('click', () => dlg.close()); abrirDlg(); const r = $('[name=repo]', dlg); if (!r.disabled) r.focus(); },
     noInstalar: () => { RF.guarda('sinInstalar', true); pintarVista(); },
     exportar, importar: () => $('#archivo').click(), salir
   };
@@ -595,7 +605,7 @@
       toast(f.resp.value === yo ? 'Recordatorio agregado' : `Recordatorio agregado para ${f.resp.value === 'ambos' ? 'los dos' : nom(f.resp.value)}`);
       f.t.value = ''; f.hora.value = ''; f.t.focus();
     },
-    async github(f, err, b) { b.textContent = 'Conectando'; try { await RF.conectar(f.repo.value, f.token.value); toast('Conectado. Los dos verán los mismos datos.'); yo = leerSesion(); avisarNativo(true); yo ? pintarVista(true) : pintarTodo(); } catch (e) { err(e.message); b.textContent = 'Conectar'; } },
+    async github(f, err, b) { b.textContent = 'Conectando'; try { await RF.conectar(f.repo.value, f.token.value); if (dlg.open) dlg.close(); toast('Conectado. Los dos verán los mismos datos.'); yo = leerSesion(); avisarNativo(true); yo ? pintarVista(true) : pintarTodo(); } catch (e) { err(e.message); b.textContent = 'Conectar'; } },
     async clave(f, err) {
       if (!await RF.verificar(yo, f.a.value)) return err('La contraseña actual no coincide.');
       if (f.n.value.length < 6) return err('La nueva necesita al menos 6 caracteres.');
