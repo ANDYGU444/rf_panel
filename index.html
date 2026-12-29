@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="es-CR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#05060B">
+<title>RF Panel</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="img/favicon.png">
+<link rel="apple-touch-icon" href="img/apple.png">
+<link rel="preload" as="image" href="img/rf-fuego.webp">
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<div id="portada">
+  <picture><source media="(prefers-reduced-motion: reduce)" srcset="img/logo.webp"><img src="img/rf-fuego.webp" width="280" height="197" alt=""></picture>
+  <p>Aplicación oficial</p>
+  <p class="nombre">RF Creative Studio</p>
+</div>
+<div id="app"></div>
+<dialog id="dialogo"></dialog>
+<div id="avisos" role="status" aria-live="polite"></div>
+<noscript>RF Panel necesita JavaScript para funcionar.</noscript>
+<script src="nucleo.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

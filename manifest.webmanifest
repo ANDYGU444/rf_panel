@@ -1,0 +1,85 @@
+{
+  "name": "RF Panel",
+  "short_name": "RF Panel",
+  "description": "Clientes, cobros, tareas y calendario de RF Creative Studio",
+  "lang": "es-CR",
+  "id": "./",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#05060B",
+  "theme_color": "#05060B",
+  "icons": [
+    {
+      "src": "img/icono-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "img/icono-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "img/icono-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Agregar recordatorio",
+      "url": "./index.html#recordatorios",
+      "icons": [
+        {
+          "src": "img/icono-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Calendario",
+      "url": "./index.html#calendario",
+      "icons": [
+        {
+          "src": "img/icono-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Chat",
+      "url": "./index.html#chat",
+      "icons": [
+        {
+          "src": "img/icono-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "img/captura-celular.webp",
+      "sizes": "780x1688",
+      "type": "image/webp",
+      "form_factor": "narrow",
+      "label": "Avance del día y pendientes"
+    },
+    {
+      "src": "img/captura-computadora.webp",
+      "sizes": "1280x800",
+      "type": "image/webp",
+      "form_factor": "wide",
+      "label": "RF Panel en computadora"
+    }
+  ],
+  "categories": [
+    "business",
+    "productivity"
+  ]
+}

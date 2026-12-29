@@ -1,0 +1,681 @@
+/* RF Panel: pantallas. */
+'use strict';
+(() => {
+  const $ = (s, r = document) => r.querySelector(s);
+  const app = $('#app'), dlg = $('#dialogo');
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const { hoy, deISO, sumaDias, faltan } = RF;
+
+  /* ---------- Listas de opciones ---------- */
+  const PRIORIDAD = ['Urgente', 'Alta', 'Media', 'Baja'];
+  const ETAPAS = ['Nuevo', 'Contactado', 'Propuesta enviada', 'Negociando', 'Cliente', 'Perdido'];
+  const ESTADOS = ['Por empezar', 'En curso', 'En revisión', 'En pausa', 'Entregado'];
+  const AREAS = ['Desarrollo web', 'Desarrollo de software', 'Marketing', 'Diseño digital', 'Redes sociales', 'Administración', 'Otro'];
+  const TIPOS = ['Actualización', 'Revisión', 'Envío de promoción de marketing', 'Envío de imágenes', 'Publicación en redes', 'Reunión', 'Otro'];
+  const SERVICIOS = ['Desarrollo web', 'Aplicación a la medida', 'Identidad de marca', 'Publicidad digital', 'Manejo de redes', 'Paquete completo', 'Otro'];
+
+  // Puente con la app de Android (widget y avisos). En el navegador no existe.
+  const nativo = window.RFNativo || null;
+  if (nativo) document.documentElement.classList.add('nativa');
+
+  /* ---------- Sesión ---------- */
+  let yo = null;
+  const otro = () => yo === 'andy' ? 'jordi' : 'andy';
+  const usu = u => RF.panel().usuarios[u];
+  const nom = r => r === 'ambos' ? 'Los dos' : (usu(r) || {}).nombre || '';
+  function leerSesion() {
+    let s = RF.lee('sesion');
+    try { s = s || JSON.parse(sessionStorage.getItem('rfpanel:sesion')); } catch { /* sin acceso */ }
+    // Si la contraseña cambió, la sesión vieja deja de servir.
+    return s && usu(s.u) && usu(s.u).hash === s.h ? s.u : null;
+  }
+  function abrirSesion(u, recordar) {
+    const s = { u, h: usu(u).hash };
+    RF.guarda('sesion', recordar ? s : null);
+    try { recordar ? sessionStorage.removeItem('rfpanel:sesion') : sessionStorage.setItem('rfpanel:sesion', JSON.stringify(s)); } catch { /* sin acceso */ }
+    RF.guarda('ultimo', usu(u).nombre);
+    avisarNativo(true);
+  }
+  function salir() { RF.guarda('sesion', null); try { sessionStorage.removeItem('rfpanel:sesion'); } catch { /* sin acceso */ } yo = null; if (nativo) nativo.sesion('', '', ''); pintarTodo(); }
+
+  /* ---------- Formatos ---------- */
+  const fmt = (o, s) => new Intl.DateTimeFormat('es-CR', o).format(deISO(s));
+  const may = s => s.charAt(0).toUpperCase() + s.slice(1);
+  const fLarga = s => may(fmt({ weekday: 'long', day: 'numeric', month: 'long' }, s));
+  const fCorta = s => fmt({ day: 'numeric', month: 'short' }, s) + (s.slice(0, 4) !== hoy().slice(0, 4) ? ' ' + s.slice(0, 4) : '');
+  const plazo = s => { const d = faltan(s); return d === 0 ? 'Hoy' : d === 1 ? 'Mañana' : d === -1 ? 'Venció ayer' : d < 0 ? `Venció hace ${-d} días` : d <= 14 ? `En ${d} días` : fCorta(s); };
+  const tono = s => !s ? 'suave' : faltan(s) < 0 ? 'rojo' : faltan(s) <= 1 ? 'naranja' : '';
+  const plata = (n, m) => (m === 'USD' ? '$' : '₡') + new Intl.NumberFormat('es-CR', { maximumFractionDigits: 2, minimumFractionDigits: n % 1 ? 2 : 0 }).format(n);
+  const hora = ts => new Date(ts).toLocaleTimeString('es-CR', { hour: 'numeric', minute: '2-digit' });
+  const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
+  const telefono = t => { const d = String(t || '').replace(/\D/g, ''); return d.length === 8 ? '506' + d : d; };
+  const urlWa = (tel, texto) => `https://wa.me/${telefono(tel)}?text=${encodeURIComponent(texto)}`;
+
+  /* ---------- Piezas ---------- */
+  const DIB = {
+    recordatorios: 'M6 17V11a6 6 0 0112 0v6l2 2H4zM10 21h4M12 3v2',
+    inicio: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', tareas: 'M4 6l2 2 3-4M4 13l2 2 3-4M4 20l2 2 3-4M13 6h8M13 13h8M13 20h8', calendario: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', chat: 'M4 5h16v11H10l-5 4v-4H4z',
+    clientes: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-7 7-7s7 3 7 7M16 4a4 4 0 010 7M18 14c2.500.8 4 3 4 6', proyectos: 'M3 6h7l2 3h9v11H3z', cobros: 'M3 6h18v12H3zM12 15a3 3 0 100-6 3 3 0 000 6zM6.500 12h.01M17.500 12h.01', ajustes: 'M4 7h9M19 7h1M4 17h1M11 17h9M16 9.500a2.500 2.500 0 100-5 2.500 2.500 0 000 5zM8 19.500a2.500 2.500 0 100-5 2.500 2.500 0 000 5z', mas: 'M5 12h.01M12 12h.01M19 12h.01'
+  };
+  const ic = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${DIB[n]}"/></svg>`;
+  const logo = (alt = '') => `<img src="img/logo.webp" width="733" height="464" alt="${alt}">`;
+  const firma = `<p class="firma">Hecho por <a href="https://rfcreativestudio.com/" target="_blank" rel="noopener" title="RF Creative Studio">${logo('RF Creative Studio')}</a></p>`;
+  const et = (t, c = t) => t ? `<span class="et ${esc(c)}">${esc(t)}</span>` : '';
+  const prio = p => p === 'Urgente' || p === 'Alta' ? et(p) : '';
+  const une = (...l) => l.filter(Boolean).map(esc).join(', ');
+
+  // Color de cada barra: azul, violeta y naranja, en el orden del logo.
+  function llama(x) {
+    const P = [[74, 60, 255], [166, 48, 224], [255, 122, 68]], i = x < .55 ? 0 : 1, t = i ? (x - .55) / .45 : x / .55;
+    return `rgb(${P[i].map((v, k) => Math.round(v + (P[i + 1][k] - v) * t)).join(' ')})`;
+  }
+  function medidor(llenos, total, clase = '') {
+    let h = '';
+    for (let i = 0; i < total; i++) h += `<i${i < llenos ? ` class="si" style="--c:${llama(total > 1 ? i / (total - 1) : 0)}"` : ''}></i>`;
+    return `<div class="med ${clase}" aria-hidden="true">${h}</div>`;
+  }
+  const medPct = (p, clase) => medidor(p > 0 ? Math.max(1, Math.floor(p / 5)) : 0, 20, clase);
+
+  function toast(t, malo) {
+    const d = document.createElement('div');
+    d.className = 'av' + (malo ? ' malo' : ''); d.textContent = t;
+    $('#avisos').append(d); setTimeout(() => d.remove(), 5000);
+  }
+
+  /* ---------- Formularios ---------- */
+  const nombreCli = i => (RF.panel().clientes[i] || {}).nombre || '';
+  const ordenados = o => Object.entries(o).sort((a, b) => a[1].nombre.localeCompare(b[1].nombre, 'es'));
+  const opCli = () => [['', 'Sin cliente'], ...ordenados(RF.panel().clientes).map(([i, c]) => [i, c.nombre])];
+  const opProy = () => [['', 'Sin proyecto'], ...ordenados(RF.panel().proyectos).map(([i, c]) => [i, c.nombre])];
+  const opResp = () => [['andy', nom('andy')], ['jordi', nom('jordi')], ['ambos', 'Los dos']];
+  const miArea = () => yo === 'andy' ? 'Desarrollo web' : 'Marketing';
+
+  const FORMAS = {
+    cliente: { col: 'clientes', uno: 'cliente', campos: () => [
+      ['nombre', 'Nombre o negocio', 'text', { req: 1, todo: 1 }], ['contacto', 'Persona de contacto', 'text'], ['wa', 'WhatsApp', 'tel'], ['correo', 'Correo', 'email'], ['web', 'Página web', 'text'],
+      ['etapa', 'Etapa', ETAPAS], ['servicio', 'Servicio', SERVICIOS], ['prioridad', 'Prioridad', PRIORIDAD], ['resp', 'Quién lo atiende', opResp()], ['seguimiento', 'Próximo contacto', 'date'], ['notas', 'Notas', 'area', { todo: 1 }]],
+      nuevo: () => ({ etapa: 'Nuevo', prioridad: 'Media', resp: 'ambos', servicio: 'Desarrollo web' }) },
+    proyecto: { col: 'proyectos', uno: 'proyecto', campos: () => [
+      ['nombre', 'Nombre del proyecto', 'text', { req: 1, todo: 1 }], ['cliente', 'Cliente', opCli()], ['resp', 'Responsable', opResp()], ['area', 'Área', AREAS], ['estado', 'Estado', ESTADOS], ['prioridad', 'Prioridad', PRIORIDAD], ['inicio', 'Fecha de inicio', 'date'], ['fecha', 'Fecha de entrega', 'date'], ['notas', 'Notas', 'area', { todo: 1 }]],
+      nuevo: () => ({ resp: yo, area: miArea(), estado: 'En curso', prioridad: 'Media' }) },
+    cobro: { col: 'cobros', uno: 'cobro', campos: () => [
+      ['cliente', 'Cliente', opCli(), { req: 1 }], ['concepto', 'Concepto', 'text', { req: 1, ay: 'Ej.: Mensualidad de redes' }], ['monto', 'Monto', 'number', { req: 1, min: '0.01', paso: '0.01' }], ['moneda', 'Moneda', [['CRC', 'Colones (₡)'], ['USD', 'Dólares ($)']]], ['fecha', 'Fecha de pago', 'date', { req: 1 }], ['repite', 'Se cobra', [['unico', 'Una sola vez'], ['mensual', 'Todos los meses']]], ['notas', 'Notas', 'area', { todo: 1 }]],
+      nuevo: () => ({ moneda: 'CRC', repite: 'unico', fecha: hoy(), pagado: '' }) },
+    tarea: { col: 'tareas', uno: 'tarea', campos: () => [
+      ['titulo', 'Qué hay que hacer', 'text', { req: 1, todo: 1 }], ['resp', 'Responsable', opResp(), { todo: 1 }], ['fecha', 'Para cuándo', 'date'], ['hora', 'Hora del aviso', 'time'],
+      ['tipo', 'Cómo se mide', [['cantidad', 'Por cantidad (ej.: 4 imágenes)'], ['lista', 'Por lista de pasos']], { todo: 1 }],
+      ['meta', 'Cantidad total', 'number', { min: '1', max: '9999', paso: '1', si: 'cantidad' }], ['unidad', 'De qué', 'text', { ay: 'imágenes, páginas, videos', si: 'cantidad' }],
+      ['puntosTxt', 'Pasos, uno por línea', 'area', { todo: 1, si: 'lista' }],
+      ['proyecto', 'Proyecto', opProy()], ['cliente', 'Cliente', opCli()], ['area', 'Área', AREAS], ['prioridad', 'Prioridad', PRIORIDAD], ['notas', 'Notas', 'area', { todo: 1 }]],
+      nuevo: () => ({ resp: yo, fecha: hoy(), tipo: 'cantidad', meta: 1, hecho: 0, unidad: '', area: miArea(), prioridad: 'Media', puntos: {} }) },
+    fecha: { col: 'fechas', uno: 'fecha', campos: () => [
+      ['titulo', 'Título', 'text', { req: 1, todo: 1 }], ['tipo', 'Tipo', TIPOS], ['resp', 'De quién', opResp()], ['fecha', 'Fecha', 'date', { req: 1 }], ['hora', 'Hora', 'time'], ['cliente', 'Cliente', opCli(), { todo: 1 }], ['notas', 'Notas', 'area', { todo: 1 }]],
+      nuevo: () => ({ tipo: yo === 'andy' ? 'Actualización' : 'Envío de imágenes', resp: yo, fecha: hoy() }) }
+  };
+
+  function campo([k, eti, tipo, o = {}], v) {
+    const at = `name="${k}" ${o.req ? 'required' : ''} ${o.ay ? `placeholder="${esc(o.ay)}"` : ''}`;
+    let c;
+    if (Array.isArray(tipo)) {
+      const ops = tipo.map(x => Array.isArray(x) ? x : [x, x]);
+      if (v && !ops.some(x => x[0] === v)) v = '';
+      c = `<select ${at}>${ops.map(([a, b]) => `<option value="${esc(a)}"${a === (v ?? '') ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select>`;
+    } else if (tipo === 'area') c = `<textarea ${at} rows="3" maxlength="6000">${esc(v)}</textarea>`;
+    else c = `<input type="${tipo}" ${at} value="${esc(v)}" ${tipo === 'number' ? `inputmode="decimal" min="${o.min}" step="${o.paso}" ${o.max ? `max="${o.max}"` : ''}` : 'maxlength="300"'}>`;
+    return `<label class="campo ${o.todo ? 'todo' : ''}" ${o.si ? `data-si="${o.si}"` : ''}><span>${esc(eti)}</span>${c}</label>`;
+  }
+
+  function abrirForma(tipo, idr, extra = {}) {
+    const F = FORMAS[tipo], reg = idr ? RF.panel()[F.col][idr] : { ...F.nuevo(), ...extra };
+    if (!reg) return toast('Ese registro ya no existe.', true);
+    const ini = { ...reg };
+    if (tipo === 'tarea') ini.puntosTxt = Object.values(reg.puntos || {}).sort((a, b) => a.n - b.n).map(x => x.t).join('\n');
+    const campos = F.campos(), fem = tipo === 'tarea' || tipo === 'fecha';
+    dlg.innerHTML = `<form method="dialog" novalidate><h2>${idr ? 'Editar' : fem ? 'Nueva' : 'Nuevo'} ${F.uno}</h2>${campos.map(c => campo(c, ini[c[0]])).join('')}
+      <p class="error todo" role="alert"></p>
+      <div class="acc">${idr ? '<button type="button" class="b mal" data-x="borrar">Eliminar</button>' : ''}<button type="button" class="b" data-x="cerrar">Cancelar</button><button class="b pri">Guardar</button></div></form>`;
+    const f = $('form', dlg);
+    const ver = () => { if (tipo === 'tarea') f.querySelectorAll('[data-si]').forEach(e => { e.hidden = e.dataset.si !== f.elements.tipo.value; }); };
+    ver(); f.addEventListener('change', ver);
+    const lee0 = () => Object.fromEntries(campos.map(([k, , t]) => { const v = f.elements[k].value.trim(); return [k, t === 'number' ? (v === '' ? '' : Number(v)) : v]; }));
+    const antes = lee0();
+    f.addEventListener('submit', e => {
+      e.preventDefault();
+      const malo = [...f.elements].find(x => x.willValidate && !x.closest('[hidden]') && !x.checkValidity());
+      const err = $('.error', f), v = lee0();
+      if (malo) { err.textContent = `Revisa «${malo.closest('.campo').querySelector('span').textContent}».`; malo.focus(); return; }
+      if (tipo === 'tarea' && v.tipo === 'lista' && !v.puntosTxt) { err.textContent = 'Escribe al menos un paso.'; f.elements.puntosTxt.focus(); return; }
+      if (tipo === 'tarea') { v.meta = Math.max(1, Math.round(v.meta) || 1); }
+      // Al editar solo se guarda lo que cambió, para no pisar lo que el otro haya tocado mientras tanto.
+      const dif = idr ? Object.fromEntries(Object.entries(v).filter(([k, x]) => x !== antes[k])) : v;
+      const nid = idr || RF.id();
+      RF.cambiar('panel', p => {
+        if (idr && !p[F.col][idr]) return;
+        const r = p[F.col][nid] = Object.assign(idr ? p[F.col][nid] : { ...reg, creado: hoy(), por: yo }, dif);
+        if (tipo === 'tarea') {
+          if ('puntosTxt' in r) {
+            const viejos = Object.entries(r.puntos || {}), nuevos = {};
+            r.puntosTxt.split('\n').map(s => s.trim()).filter(Boolean).forEach((t, n) => {
+              const i = viejos.findIndex(([, x]) => x.t === t), [pid, x] = i < 0 ? [RF.id() + n, { ok: false }] : viejos.splice(i, 1)[0];
+              nuevos[pid] = { t, n, ok: x.ok };
+            });
+            r.puntos = nuevos; delete r.puntosTxt;
+          }
+          r.hecho = Math.min(r.hecho || 0, r.meta);
+          r.fin = RF.avanceTarea(r) === 1 ? r.fin || hoy() : '';
+        }
+        if (tipo === 'cobro' && 'fecha' in dif) r.dia = deISO(r.fecha).getDate();
+        if (tipo === 'cliente' && r.etapa === 'Cliente' && !r.desde) r.desde = hoy();
+      });
+      dlg.close(); toast(idr ? 'Cambios guardados' : `${may(F.uno)} ${fem ? 'guardada' : 'guardado'}`);
+    });
+    f.addEventListener('click', async e => {
+      const x = e.target.closest('[data-x]'); if (!x) return;
+      if (x.dataset.x === 'cerrar') return dlg.close();
+      const extraTxt = tipo === 'cliente' ? ' Sus proyectos, cobros y tareas se conservan, pero quedan sin cliente.' : '';
+      if (await confirmar(`¿Eliminar «${reg.nombre || reg.titulo || reg.concepto}»?`, `Se borra para los dos.${extraTxt}`, 'Eliminar')) {
+        RF.cambiar('panel', p => { delete p[F.col][idr]; });
+        toast(`${may(F.uno)} ${fem ? 'eliminada' : 'eliminado'}`);
+        if (tipo === 'cliente' && location.hash.startsWith('#cliente/')) location.hash = '#clientes';
+      }
+    });
+    abrirDlg();
+    if (!idr) f.elements[0].focus();
+  }
+  const abrirDlg = () => { if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; };
+  function confirmar(t, d, si, solo) {
+    return new Promise(ok => {
+      dlg.innerHTML = `<form method="dialog"><h2>${esc(t)}</h2><p class="todo suave">${esc(d)}</p><div class="acc">${solo ? '' : '<button class="b" value="no">Cancelar</button>'}<button class="b pri" value="si">${esc(si)}</button></div></form>`;
+      dlg.returnValue = 'no'; abrirDlg();
+      dlg.addEventListener('close', () => ok(dlg.returnValue === 'si'), { once: true });
+    });
+  }
+
+  /* ---------- Pantallas ---------- */
+  const ui = { tareas: { de: null, ver: 'pendientes' }, clientes: 'clientes', busca: '', cobros: 'pendientes', inicio: 'mio', rec: 'mio', dia: null, mes: null, chatDesde: null };
+  const limite = () => Number(usu(yo).dias) || 3;
+
+  const filaAtender = x => `<li><button class="it at" data-a="${x.tipo === 'cliente' ? 'ir' : 'editar'}" data-t="${x.tipo}" data-id="${esc(x.id)}">
+    <span class="plazo ${tono(x.fecha)}">${x.fecha ? plazo(x.fecha) : 'Sin fecha'}</span><span><h3>${esc(x.titulo)}</h3><span class="chico suave">${une(x.detalle, nom(x.resp))}</span></span>${prio(x.prioridad)}</button></li>`;
+
+  function listaRec() {
+    const p = RF.panel(), h = hoy(), m = sumaDias(h, 1), s = sumaDias(h, 7), l = RF.recordatorios(p, ui.rec === 'mio' ? yo : null);
+    const G = [['Atrasado', x => x.fecha < h], ['Hoy', x => x.fecha === h], ['Mañana', x => x.fecha === m], ['Próximos 7 días', x => x.fecha > m && x.fecha <= s], ['Más adelante', x => x.fecha > s]];
+    const fila = x => {
+      const t = x.tipo === 'tarea' && p.tareas[x.id], pasa = RF.esDe(x, yo) && RF.camposAvance(p, x.tipo, x.id), varios = t && t.tipo !== 'lista' && t.meta > 1;
+      return `<li class="rec">${pasa ? `<button class="aro" data-a="avanzar" data-t="${x.tipo}" data-id="${esc(x.id)}" aria-label="${varios ? 'Completé una más de' : 'Marcar como hecho'}: ${esc(x.titulo)}">${varios ? '+1' : ''}</button>` : '<span class="aro no"></span>'}
+      <button class="it" data-a="${x.tipo === 'cliente' ? 'ir' : 'editar'}" data-t="${x.tipo}" data-id="${esc(x.id)}"><span><h3>${esc(x.titulo)}</h3><span class="chico suave">${une(varios && `${t.hecho || 0} de ${t.meta} ${t.unidad || ''}`.trim(), x.detalle, ui.rec === 'mio' && x.resp === yo ? '' : nom(x.resp))}</span></span><span class="chico ${tono(x.fecha)}" style="text-align:right">${x.fecha < h || x.fecha > m ? plazo(x.fecha) : ''}${x.hora ? ` ${RF.horaTxt(x.hora)}` : ''}</span></button></li>`;
+    };
+    return `<div class="filtros">${pest('verRec', [['mio', 'Lo mío'], ['todo', 'De los dos']], ui.rec)}</div>` + (l.length ? G.map(([t, f]) => { const g = l.filter(f); return g.length ? `<section class="sec"><h2 class="${t === 'Atrasado' ? 'rojo' : ''}">${t}</h2><ul class="lista" style="margin-top:10px">${g.map(fila).join('')}</ul></section>` : ''; }).join('') : '<p class="vacio">Nada pendiente. Lo que agregues aquí también queda en Tareas, y las tareas, entregas, fechas y cobros con fecha aparecen aquí solos.</p>');
+  }
+
+  const botonWidget = w => nativo ? `<button class="b min" data-a="widget" data-v="${w}">Poner widget</button>` : '';
+  const WIDGETS = [['recordatorios', 'Recordatorios', 'Tus pendientes y el avance del día. Agrega y marca sin abrir la app.'], ['calendario', 'Calendario', 'El mes con tareas, entregas, fechas y cobros. Toca un día para verlo.'], ['chat', 'Chat', 'Los últimos mensajes entre los dos, con botón para responder.']];
+  const galeria = () => `<section class="sec s-widgets"><h2>Widgets</h2><p class="suave" style="margin-top:8px">${nativo ? 'Elige cuáles quieres en tu pantalla de inicio.' : 'Opcionales y solo para Android: vienen con la app RF_Panel.apk. La versión instalada desde el navegador no puede poner widgets.'}</p><div class="widgets">${WIDGETS.map(([k, t, d]) => `<figure><img src="img/widget-${k}.webp" width="680" height="660" loading="lazy" alt="Muestra del widget de ${t.toLowerCase()}"><figcaption><b>${t}</b><span class="suave chico">${d}</span>${botonWidget(k)}</figcaption></figure>`).join('')}</div><p class="suave chico">Imágenes de muestra con datos inventados.</p></section>`;
+
+  function carril(u) {
+    const p = RF.panel(), l = RF.tareasDeHoy(p, u), v = RF.promedio(l), listas = l.filter(t => RF.avanceTarea(t) === 1).length;
+    return `<a class="carril" href="#tareas/${u}"><span><b>${esc(nom(u))}</b><br><span class="chico suave">${l.length ? `${listas} de ${plural(l.length, 'tarea', 'tareas')} de hoy` : esc(usu(u).area)}</span></span>
+      ${medPct(v || 0, 'largo')}<span class="pct ${v === null ? 'nada' : ''}">${v === null ? 'Sin tareas para hoy' : v + ' %'}</span></a>`;
+  }
+
+  function totales(p) {
+    const m = hoy().slice(0, 7), t = { v: {}, p: {}, r: {} };
+    for (const c of Object.values(p.cobros)) {
+      const k = c.pagado ? (c.pagado.startsWith(m) ? 'r' : null) : c.fecha < hoy() ? 'v' : c.fecha.startsWith(m) ? 'p' : null;
+      if (k) t[k][c.moneda] = (t[k][c.moneda] || 0) + c.monto;
+    }
+    const s = o => Object.entries(o).map(([m, n]) => plata(n, m)).join('<br>') || '₡0';
+    return `<dl class="tot num"><div><dt>Vencido</dt><dd class="${Object.keys(t.v).length ? 'rojo' : ''}">${s(t.v)}</dd></div><div><dt>Por cobrar este mes</dt><dd>${s(t.p)}</dd></div><div><dt>Recibido este mes</dt><dd class="verde">${s(t.r)}</dd></div></dl>`;
+  }
+
+  const VISTAS = {
+    inicio() {
+      const p = RF.panel(), l = RF.pendientes(p, ui.inicio === 'mio' ? yo : null, limite());
+      const nada = !['clientes', 'proyectos', 'cobros', 'tareas', 'fechas'].some(k => Object.keys(p[k]).length);
+      const ult = mensajes(RF.mesChat()).at(-1);
+      return `${puedeInstalar() ? '<div class="cinta inst"><span>Instala RF Panel y ábrelo como cualquier otra app.</span><span class="fila"><button class="b pri min" data-a="instalar">Instalar</button><button class="lnk" data-a="noInstalar">Ahora no</button></span></div>' : ''}<div class="cab"><h1>${fLarga(hoy())}</h1><div class="fila"><button class="b" data-a="nuevo" data-t="tarea">Nueva tarea</button><a class="b pri" href="#recordatorios">Recordatorio</a></div></div>
+      <section class="equipo" aria-label="Avance de hoy">${carril(yo)}${carril(otro())}</section>
+      <div class="dosc"><section class="sec"><div class="cab"><h2>Atender primero</h2>${pest('inicio', [['mio', 'Lo mío'], ['todo', 'De los dos']], ui.inicio)}</div>
+      ${l.length ? `<ul class="lista">${l.map(filaAtender).join('')}</ul>` : `<div class="vacio"><p>${nada ? 'Todavía no hay nada guardado. Empieza con un cliente o una tarea, o mira cómo se ve con datos de ejemplo.' : `Nada vence en los próximos ${limite()} días.`}</p>${nada ? '<div class="fila"><button class="b" data-a="ejemplo">Cargar ejemplo</button></div>' : ''}</div>`}
+      </section><div><section class="sec"><div class="cab"><h2>Cobros</h2><a class="lnk" href="#cobros">Ver todos</a></div>${totales(p)}</section>
+      <section class="sec"><div class="cab"><h2>Avisar a ${esc(nom(otro()))}</h2></div><p class="suave chico">Abre un mensaje ya escrito con lo que tiene por vencer.</p><div class="fila" style="margin-top:12px"><button class="b min" data-a="avisarWa">WhatsApp</button><button class="b min" data-a="avisarCorreo">Correo</button></div></section>
+      <section class="sec"><div class="cab"><h2>Chat</h2><a class="lnk" href="#chat">Abrir</a></div><p class="chico ${ult ? '' : 'suave'}">${ult ? `<b>${esc(nom(ult.de))}:</b> ${esc(ult.t.slice(0, 140))}` : 'Sin mensajes este mes.'}</p></section></div></div>`;
+    },
+
+    recordatorios() {
+      const h = hoy();
+      return `<div class="cab"><h1>Recordatorios</h1>${botonWidget('recordatorios')}</div>
+      <form class="recordar" data-f="recordar"><label class="campo r1"><span>¿Qué te recuerdo?</span><input name="t" maxlength="200" required autocomplete="off" placeholder="Ej.: Llamar al taller"></label>
+      <label class="campo"><span>Día</span><input name="fecha" type="date" required value="${h}" min="${h}"></label><label class="campo"><span>Hora (opcional)</span><input name="hora" type="time"></label>
+      <label class="campo"><span>Para</span><select name="resp">${opResp().map(([k, t]) => `<option value="${k}" ${k === yo ? 'selected' : ''}>${esc(k === yo ? 'Mí' : t)}</option>`).join('')}</select></label><button class="b pri">Agregar</button><p class="error" role="alert"></p></form>
+      <div id="recs">${listaRec()}</div>`;
+    },
+
+    tareas(u) {
+      const p = RF.panel(), de = ['andy', 'jordi', 'todas'].includes(u) ? u : yo;
+      const base = Object.entries(p.tareas).filter(([, t]) => de === 'todas' || RF.esDe(t, de));
+      const l = base.filter(([, t]) => (RF.avanceTarea(t) === 1) === (ui.tareas.ver === 'listas'))
+        .sort((a, b) => ui.tareas.ver === 'listas' ? (b[1].fin || '').localeCompare(a[1].fin || '') : (a[1].fecha || '9').localeCompare(b[1].fecha || '9') || PRIORIDAD.indexOf(a[1].prioridad) - PRIORIDAD.indexOf(b[1].prioridad));
+      const s = de === 'todas' ? null : RF.promedio(RF.tareasSemana(p, de));
+      const ir = (k, t) => `<button data-a="ruta" data-v="#tareas/${k}" aria-pressed="${de === k}">${esc(t)}</button>`;
+      return `<div class="cab"><h1>Tareas</h1><button class="b pri" data-a="nuevo" data-t="tarea">Nueva tarea</button></div>
+      <div class="filtros"><div class="pest">${ir(yo, 'Mías')}${ir(otro(), 'De ' + nom(otro()))}${ir('todas', 'Todas')}</div>${pest('verTareas', [['pendientes', 'Pendientes'], ['listas', 'Terminadas']], ui.tareas.ver)}</div>
+      ${de === 'todas' ? `<section class="equipo">${carril(yo)}${carril(otro())}</section>` : `<section class="equipo">${carril(de)}</section>${s === null ? '' : `<p class="suave" style="margin:-22px 0 24px">Esta semana: <b class="num" style="color:var(--texto)">${s} %</b></p>`}`}
+      ${l.length ? `<ul class="lista">${l.map(([i, t]) => filaTarea(i, t)).join('')}</ul>` : `<p class="vacio">${ui.tareas.ver === 'listas' ? 'Aquí aparecen las tareas cuando llegan al 100 %.' : 'No hay tareas pendientes. Crea una con su cantidad, por ejemplo 4 imágenes, y márcala conforme avances.'}</p>`}`;
+    },
+
+    clientes() {
+      const p = RF.panel(), pos = ui.clientes === 'posibles', q = ui.busca.toLowerCase();
+      const l = ordenados(p.clientes).filter(([, c]) => (pos ? c.etapa !== 'Cliente' : c.etapa === 'Cliente') && (!q || [c.nombre, c.contacto, c.servicio, c.wa].join(' ').toLowerCase().includes(q)));
+      const n = v => Object.values(p.clientes).filter(c => (c.etapa === 'Cliente') === v).length;
+      const fila = ([i, c]) => {
+        const cob = Object.values(p.cobros).filter(x => x.cliente === i && !x.pagado).sort((a, b) => a.fecha.localeCompare(b.fecha))[0];
+        const f = pos ? c.seguimiento : cob && cob.fecha;
+        return `<li><a class="it" href="#cliente/${esc(i)}"><span><h3>${esc(c.nombre)} ${prio(c.prioridad)}</h3><span class="chico suave">${une(c.contacto, c.servicio)}</span></span><span class="chico ${tono(f)}" style="text-align:right">${pos ? (f ? 'Contactar: ' + plazo(f) : 'Sin próximo contacto') : (cob ? `${plata(cob.monto, cob.moneda)}<br>${plazo(cob.fecha)}` : 'Sin cobros pendientes')}</span></a></li>`;
+      };
+      const cuerpo = !l.length ? `<p class="vacio">${q ? 'Nadie coincide con esa búsqueda.' : pos ? 'Anota aquí a quien pidió información o a quien le quieren ofrecer un servicio.' : 'Agrega el primer cliente. También puedes pasar aquí un posible cliente cambiando su etapa a «Cliente».'}</p>`
+        : pos ? ETAPAS.filter(e => e !== 'Cliente').map(e => { const g = l.filter(x => x[1].etapa === e); return g.length ? `<section class="sec"><div class="cab"><h2>${e}</h2><span class="suave num">${g.length}</span></div><ul class="lista">${g.map(fila).join('')}</ul></section>` : ''; }).join('')
+          : `<ul class="lista">${l.map(fila).join('')}</ul>`;
+      return `<div class="cab"><h1>Clientes</h1><button class="b pri" data-a="nuevo" data-t="cliente" data-extra='${pos ? '{}' : '{"etapa":"Cliente"}'}'>${pos ? 'Nuevo posible cliente' : 'Nuevo cliente'}</button></div>
+      <div class="filtros">${pest('verClientes', [['clientes', `Clientes (${n(true)})`], ['posibles', `Posibles clientes (${n(false)})`]], ui.clientes)}<input type="search" id="busca" placeholder="Buscar cliente" aria-label="Buscar cliente" value="${esc(ui.busca)}"></div>${cuerpo}`;
+    },
+
+    cliente(i) {
+      const p = RF.panel(), c = p.clientes[i];
+      if (!c) return '<p class="vacio">Este cliente ya no existe. <a href="#clientes">Volver a clientes</a></p>';
+      const de = o => Object.entries(o).filter(([, x]) => x.cliente === i || (p.proyectos[x.proyecto] || {}).cliente === i);
+      const ex = esc(JSON.stringify({ cliente: i }));
+      const bloque = (t, tipo, l, fila, vac) => `<section class="sec"><div class="cab"><h2>${t}</h2><button class="b min" data-a="nuevo" data-t="${tipo}" data-extra="${ex}">Agregar</button></div>${l.length ? `<ul class="lista">${l.map(fila).join('')}</ul>` : `<p class="vacio">${vac}</p>`}</section>`;
+      const web = c.web ? (/^https?:\/\//i.test(c.web) ? c.web : 'https://' + c.web) : '';
+      return `<p style="margin-bottom:12px"><a class="lnk" href="#clientes">Clientes</a></p><div class="cab"><h1>${esc(c.nombre)}</h1><div class="fila">${c.wa ? `<a class="b" target="_blank" rel="noopener" href="${esc(urlWa(c.wa, `Hola${c.contacto ? ' ' + c.contacto.split(' ')[0] : ''}, le saludamos de RF Creative Studio.`))}">WhatsApp</a>` : ''}${c.correo ? `<a class="b" href="mailto:${esc(encodeURIComponent(c.correo).replace('%40', '@'))}">Correo</a>` : ''}<button class="b" data-a="editar" data-t="cliente" data-id="${esc(i)}">Editar</button></div></div>
+      <dl class="datos">${[['Etapa', c.etapa], ['Prioridad', c.prioridad], ['Contacto', c.contacto], ['WhatsApp', c.wa], ['Correo', c.correo], ['Servicio', c.servicio], ['Atiende', nom(c.resp)], ['Próximo contacto', c.seguimiento && `${fLarga(c.seguimiento)}`], ['Notas', c.notas]].filter(x => x[1]).map(([a, b]) => `<dt>${a}</dt><dd>${esc(b)}</dd>`).join('')}${web ? `<dt>Página web</dt><dd><a target="_blank" rel="noopener" href="${esc(web)}">${esc(c.web)}</a></dd>` : ''}</dl>
+      ${bloque('Proyectos', 'proyecto', de(p.proyectos), filaProyecto, 'Sin proyectos.')}${bloque('Cobros', 'cobro', de(p.cobros).sort((a, b) => b[1].fecha.localeCompare(a[1].fecha)), filaCobro, 'Sin cobros.')}${bloque('Tareas', 'tarea', de(p.tareas), ([a, t]) => filaTarea(a, t), 'Sin tareas.')}`;
+    },
+
+    proyectos() {
+      const l = Object.entries(RF.panel().proyectos).sort((a, b) => (a[1].fecha || '9').localeCompare(b[1].fecha || '9'));
+      return `<div class="cab"><h1>Proyectos</h1><button class="b pri" data-a="nuevo" data-t="proyecto">Nuevo proyecto</button></div>${l.length ? ESTADOS.map(e => { const g = l.filter(x => x[1].estado === e); return g.length ? `<section class="sec"><div class="cab"><h2>${e}</h2><span class="suave num">${g.length}</span></div><ul class="lista">${g.map(filaProyecto).join('')}</ul></section>` : ''; }).join('') : '<p class="vacio">Crea un proyecto y asígnale tareas. Su avance se calcula solo con esas tareas.</p>'}`;
+    },
+
+    cobros() {
+      const p = RF.panel(), pag = ui.cobros === 'pagados';
+      const l = Object.entries(p.cobros).filter(([, c]) => !!c.pagado === pag).sort((a, b) => pag ? b[1].pagado.localeCompare(a[1].pagado) : a[1].fecha.localeCompare(b[1].fecha));
+      return `<div class="cab"><h1>Cobros</h1><button class="b pri" data-a="nuevo" data-t="cobro">Nuevo cobro</button></div><div class="dosc"><div><div class="filtros">${pest('verCobros', [['pendientes', 'Pendientes'], ['pagados', 'Pagados']], ui.cobros)}</div>${l.length ? `<ul class="lista">${l.map(filaCobro).join('')}</ul>` : `<p class="vacio">${pag ? 'Aquí quedan los cobros que marquen como pagados.' : 'No hay cobros pendientes. Los mensuales crean solos el del mes siguiente cuando los marcas como pagados.'}</p>`}</div><section><h2>Este mes</h2>${totales(p)}</section></div>`;
+    },
+
+    calendario() {
+      const dia = ui.dia || (ui.dia = hoy()), mes = ui.mes || (ui.mes = dia.slice(0, 7)), pr = mes + '-01', ini = RF.lunes(pr), ev = eventos();
+      let c = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map(d => `<div class="ds">${d}</div>`).join('');
+      for (let i = 0, d = ini; i < 42 && (i % 7 || i === 0 || d.slice(0, 7) === mes); i++, d = sumaDias(d, 1)) {
+        const e = ev[d] || [];
+        c += `<button class="dia ${d.slice(0, 7) !== mes ? 'fuera' : ''} ${d === hoy() ? 'hoy' : ''}" data-a="dia" data-v="${d}" aria-pressed="${d === dia}" aria-label="${fLarga(d)}, ${plural(e.length, 'pendiente', 'pendientes')}"><span class="n">${+d.slice(8)}</span>${e.slice(0, 3).map(x => `<span class="ev k-${x.t} ${x.fin ? 'fin' : ''}">${esc(x.n)}</span>`).join('')}${e.length > 3 ? `<span class="chico suave">+${e.length - 3}</span>` : ''}</button>`;
+      }
+      const e = ev[dia] || [];
+      return `<div class="cab"><h1>${may(fmt({ month: 'long', year: 'numeric' }, pr))}</h1><div class="fila"><button class="b min" data-a="mes" data-v="-1">Anterior</button><button class="b min" data-a="mes" data-v="0">Hoy</button><button class="b min" data-a="mes" data-v="1">Siguiente</button>${botonWidget('calendario')}</div></div>
+      <div class="cal"><div><div class="mes">${c}</div><div class="leyenda">${[['fecha', 'Fechas'], ['tarea', 'Tareas'], ['proyecto', 'Entregas'], ['cobro', 'Cobros']].map(([k, t]) => `<span class="barra k-${k}">${t}</span>`).join('')}</div></div>
+      <section><h2>${fLarga(dia)}</h2><div class="fila" style="margin:14px 0"><button class="b pri min" data-a="nuevo" data-t="fecha" data-extra='{"fecha":"${dia}"}'>Agregar fecha</button><button class="b min" data-a="nuevo" data-t="tarea" data-extra='{"fecha":"${dia}"}'>Agregar tarea</button></div>
+      ${e.length ? `<ul class="lista">${e.map(x => `<li class="fila" style="flex-wrap:nowrap">${x.t === 'fecha' ? `<input type="checkbox" data-a="hecha" data-id="${esc(x.i)}" aria-label="Marcar como hecha: ${esc(x.n)}" ${x.fin ? 'checked' : ''}>` : ''}<button class="it" data-a="editar" data-t="${x.t}" data-id="${esc(x.i)}"><span class="barra k-${x.t}"><h3>${esc(x.n)}</h3><span class="chico suave">${une(x.h, x.d, nom(x.r))}</span></span></button></li>`).join('')}</ul>` : '<p class="vacio">Nada para este día.</p>'}</section></div>`;
+    },
+
+    chat() {
+      return `<div class="chat"><div class="cab" style="margin-bottom:8px"><h1>${esc(nom(otro()))}</h1><span class="fila"><span class="chico suave" id="chatEstado"></span>${botonWidget('chat')}</span></div><div class="msjs" id="msjs" tabindex="0" aria-label="Mensajes"></div>
+      <form class="redac" data-f="mensaje"><textarea name="t" rows="1" maxlength="4000" placeholder="Escribe un mensaje" aria-label="Mensaje">${esc(RF.lee('borrador', ''))}</textarea><button class="b pri">Enviar</button></form></div>`;
+    },
+
+    mas: () => `<div class="cab"><h1>Más</h1></div><ul class="lista">${['recordatorios', 'clientes', 'proyectos', 'cobros', 'ajustes'].map(k => `<li><a class="it" href="#${k}"><span class="fila">${ic(k)}<h3>${NAV[k]}</h3></span></a></li>`).join('')}</ul><div style="margin-top:28px;display:grid;gap:14px;justify-items:start"><button class="b" data-a="salir">Cerrar sesión</button></div>`,
+
+    ajustes() {
+      const m = usu(yo), con = RF.conexion(), otroN = esc(nom(otro()));
+      const noti = 'Notification' in window ? Notification.permission : 'no';
+      return `<div class="aj"><div class="cab"><h1>Ajustes</h1><button class="b" data-a="salir">Cerrar sesión</button></div>
+      <section class="sec s-datos"><h2>Datos compartidos</h2><p class="suave" id="sincTxt" style="margin-top:8px"></p>
+      ${con ? `<div class="fila" style="margin-top:14px"><button class="b" data-a="sincronizar">Sincronizar ahora</button><button class="b mal" data-a="desconectar">Desconectar este dispositivo</button></div>` : ''}
+      <form data-f="github"><label class="campo"><span>Repositorio privado</span><input name="repo" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ANDYGU444/rf-panel-datos" value="${esc(con ? con.repo : '')}"></label>
+      <label class="campo"><span>${con ? 'Cambiar la llave de acceso' : 'Llave de acceso (token)'}</span><input name="token" type="password" required autocomplete="off" placeholder="github_pat_…"><small>Se guarda solo en este dispositivo. Dale permiso únicamente a ese repositorio.</small></label><p class="error" role="alert"></p><div><button class="b pri">Conectar</button></div></form></section>
+      <section class="sec"><h2>Cambiar contraseña</h2><form data-f="clave"><input type="text" name="u" autocomplete="username" value="${yo}" hidden><label class="campo"><span>Contraseña actual</span><input name="a" type="password" required autocomplete="current-password"></label><label class="campo"><span>Contraseña nueva</span><input name="n" type="password" required minlength="6" autocomplete="new-password"><small>Mínimo 6 caracteres.</small></label><label class="campo"><span>Repite la nueva</span><input name="r" type="password" required autocomplete="new-password"></label><p class="error" role="alert"></p><div><button class="b pri">Cambiar contraseña</button></div></form>
+      <p class="suave chico" style="margin-top:18px">Si ${otroN} olvidó la suya, puedes devolverla a la de prueba. <button class="lnk" data-a="restablecer">Restablecer la de ${otroN}</button></p></section>
+      <section class="sec"><h2>Avisos</h2><form data-f="avisos"><div class="tres"><label class="campo"><span>Lo de mañana</span><input name="avV" type="time" value="${RF.horarios(m).v}"><small>El día anterior</small></label><label class="campo"><span>Lo de hoy</span><input name="avM" type="time" value="${RF.horarios(m).m}"><small>Al empezar el día</small></label><label class="campo"><span>Lo que te falta</span><input name="avC" type="time" value="${RF.horarios(m).c}"><small>Para cerrar la jornada</small></label></div><label class="campo"><span>Mostrar en «Atender primero» lo que vence en (días)</span><input name="dias" type="number" min="1" max="30" step="1" required value="${limite()}"></label><label class="campo"><span>Mi WhatsApp</span><input name="wa" type="tel" value="${esc(m.wa)}" placeholder="8888 8888"></label><label class="campo"><span>Mi correo</span><input name="correo" type="email" value="${esc(m.correo)}"></label><p class="error" role="alert"></p><div><button class="b pri">Guardar avisos</button></div></form>
+      <div class="g">${nativo ? '<p class="suave">Los avisos llegan a este celular aunque la app esté cerrada.</p><div class="fila"><button class="b" data-a="permiso">Permitir notificaciones</button></div>' : `<p class="suave">${noti === 'granted' ? 'Las notificaciones están activas aquí. Llegan mientras RF Panel está abierto, aunque sea en segundo plano.' : noti === 'denied' ? 'Las notificaciones están bloqueadas. Actívalas en los permisos del navegador para esta página.' : noti === 'no' ? 'Este navegador no permite notificaciones. En iPhone, instala primero la app.' : 'Recibe un aviso en este dispositivo cuando algo está por vencer o te escriben.'}</p>${noti === 'default' ? '<div><button class="b" data-a="notificar">Activar notificaciones</button></div>' : ''}`}</div></section>
+      <section class="sec s-instalar"><h2>Instalar la app</h2><p class="suave" style="margin-top:8px">${instalada() ? 'Ya la estás usando instalada.' : 'Queda con su ícono y se abre como cualquier otra app, en celular o computadora. En Android y computadora, mantén presionado el ícono (o usa clic derecho) para ir directo a recordatorios, calendario o chat.'}</p>${instalada() ? '' : '<div style="margin-top:12px"><button class="b pri" data-a="instalar">Instalar</button></div>'}</section>
+      ${galeria()}<section class="sec s-respaldo"><h2>Respaldo</h2><p class="suave" style="margin-top:8px">Descarga una copia de clientes, cobros, tareas y chat, o recupera una anterior.</p><div class="fila" style="margin-top:12px"><button class="b" data-a="exportar">Descargar respaldo</button><button class="b" data-a="importar">Recuperar respaldo</button><input type="file" id="archivo" accept=".json,application/json" hidden></div>${hayEjemplo() ? '<div style="margin-top:14px"><button class="b mal" data-a="quitarEjemplo">Borrar datos de ejemplo</button></div>' : ''}</section>
+      <section class="sec s-pie"><p class="suave chico">RF Panel, versión 2.2</p><p class="baja" style="margin:10px 0"><a class="lnk" href="img/rf-fuego.webp" download="logo-rf-fuego.webp">Descargar logo animado</a> <a class="lnk" style="margin-left:14px" href="img/icono-512.png" download="logo-rf.png">Descargar logo fijo</a></p></section></div>`;
+    }
+  };
+
+  const pest = (a, ops, v) => `<div class="pest">${ops.map(([k, t]) => `<button data-a="pest" data-t="${a}" data-v="${k}" aria-pressed="${k === v}">${esc(t)}</button>`).join('')}</div>`;
+
+  function filaTarea(i, t) {
+    const p = RF.panel(), a = RF.avanceTarea(t), pct = Math.floor(a * 100 + 1e-9), mia = RF.esDe(t, yo), pts = Object.entries(t.puntos || {}).sort((x, y) => x[1].n - y[1].n), lista = t.tipo === 'lista';
+    const tot = lista ? pts.length : t.meta, he = lista ? pts.filter(x => x[1].ok).length : t.hecho || 0;
+    const I = esc(i);
+    return `<li class="tarea ${a === 1 ? 'fin' : ''}"><div><h3><button class="tit" data-a="editar" data-t="tarea" data-id="${I}">${esc(t.titulo)}</button> ${a < 1 ? prio(t.prioridad) : ''}</h3>
+      <p class="chico suave">${a < 1 && t.fecha ? `<span class="${tono(t.fecha)}">${plazo(t.fecha)}</span>, ` : t.fin && a === 1 ? `Terminada ${fCorta(t.fin)}, ` : ''}${une(nom(t.resp), nombreCli(t.cliente || (p.proyectos[t.proyecto] || {}).cliente), (p.proyectos[t.proyecto] || {}).nombre || t.area)}</p>
+      ${tot <= 20 ? medidor(he, tot) : medPct(pct)}<p class="chico num">${he} de ${tot} ${esc(lista ? 'pasos' : t.unidad || '')}</p>
+      ${lista ? `<div class="puntos">${pts.map(([k, x]) => `<label class="op"><input type="checkbox" data-a="punto" data-id="${I}" data-v="${esc(k)}" ${x.ok ? 'checked' : ''} ${mia ? '' : 'disabled'}><span>${esc(x.t)}</span></label>`).join('')}</div>` : ''}</div>
+      <div class="paso lat">${lista || !mia ? '' : `<div class="paso"><button data-a="paso" data-id="${I}" data-v="-1" aria-label="Quitar una" ${he <= 0 ? 'disabled' : ''}>−</button><button data-a="paso" data-id="${I}" data-v="1" aria-label="Completé una más" ${he >= tot ? 'disabled' : ''}>+</button></div>`}<span class="pct num ${a === 1 ? 'verde' : ''}">${pct} %</span></div></li>`;
+  }
+  const filaProyecto = ([i, x]) => {
+    const p = RF.panel(), a = RF.avanceProyecto(p, i), n = Object.values(p.tareas).filter(t => t.proyecto === i).length;
+    return `<li class="tarea"><div><h3><button class="tit" data-a="editar" data-t="proyecto" data-id="${esc(i)}">${esc(x.nombre)}</button> ${x.estado === 'Entregado' ? et('Entregado', 'ok') : prio(x.prioridad)}</h3><p class="chico suave">${x.fecha && x.estado !== 'Entregado' ? `<span class="${tono(x.fecha)}">Entrega: ${plazo(x.fecha)}</span>, ` : ''}${une(nombreCli(x.cliente), nom(x.resp), x.area)}</p>${medPct(a)}<p class="chico suave">${n ? plural(n, 'tarea', 'tareas') : 'Sin tareas: agrégalas para medir el avance'}</p></div><div class="paso lat"><button class="b min" data-a="nuevo" data-t="tarea" data-extra="${esc(JSON.stringify({ proyecto: i, cliente: x.cliente || '', area: x.area }))}">Agregar tarea</button><span class="pct num">${a} %</span></div></li>`;
+  };
+  const filaCobro = ([i, c]) => {
+    const cl = RF.panel().clientes[c.cliente] || {}, I = esc(i);
+    return `<li class="tarea"><div><h3><button class="tit" data-a="editar" data-t="cobro" data-id="${I}">${esc(cl.nombre || 'Sin cliente')}</button></h3><p class="chico suave">${une(c.concepto, c.repite === 'mensual' && 'mensual')}</p><p class="chico">${c.pagado ? `<span class="verde">Pagado ${fCorta(c.pagado)}</span>` : `<span class="${tono(c.fecha)}">${plazo(c.fecha)}</span>${faltan(c.fecha) <= 14 ? ` <span class="suave">(${fCorta(c.fecha)})</span>` : ''}`}</p></div>
+      <div class="fila lat"><b class="num">${plata(c.monto, c.moneda)}</b>${!c.pagado && cl.wa ? `<button class="b min" data-a="recordar" data-id="${I}">Recordar</button>` : ''}<button class="b min" data-a="pagado" data-id="${I}">${c.pagado ? 'Quitar pago' : 'Marcar pagado'}</button></div></li>`;
+  };
+
+  function eventos() {
+    const p = RF.panel(), r = {}, m = (f, x) => { if (f) (r[f] = r[f] || []).push(x); };
+    for (const [i, x] of Object.entries(p.fechas)) m(x.fecha, { t: 'fecha', i, n: x.titulo, h: x.hora, d: une0(x.tipo, nombreCli(x.cliente)), r: x.resp, fin: x.hecho });
+    for (const [i, x] of Object.entries(p.proyectos)) { m(x.fecha, { t: 'proyecto', i, n: 'Entrega: ' + x.nombre, d: nombreCli(x.cliente), r: x.resp, fin: x.estado === 'Entregado' }); m(x.inicio, { t: 'proyecto', i, n: 'Inicio: ' + x.nombre, d: nombreCli(x.cliente), r: x.resp, fin: x.estado !== 'Por empezar' }); }
+    for (const [i, x] of Object.entries(p.cobros)) m(x.fecha, { t: 'cobro', i, n: 'Cobro: ' + (nombreCli(x.cliente) || x.concepto), d: plata(x.monto, x.moneda), r: 'ambos', fin: !!x.pagado });
+    for (const [i, x] of Object.entries(p.tareas)) m(x.fecha, { t: 'tarea', i, n: x.titulo, d: Math.floor(RF.avanceTarea(x) * 100 + 1e-9) + ' %', r: x.resp, fin: RF.avanceTarea(x) === 1 });
+    for (const l of Object.values(r)) l.sort((a, b) => (a.h || '99').localeCompare(b.h || '99'));
+    return r;
+  }
+  const une0 = (...l) => l.filter(Boolean).join(', ');
+
+  /* ---------- Chat ---------- */
+  const mensajes = n => Object.entries(RF.doc(n).local.mensajes).map(([id, m]) => ({ id, n, ...m })).sort((a, b) => a.ts - b.ts);
+  const mesAntes = n => { const [, a, m] = n.split('-').map(Number); return RF.mesChat(new Date(a, m - 2, 1)); };
+  function mesesChat() { const l = [RF.mesChat()]; const h = ui.chatDesde || mesAntes(l[0]); while (l[0] > h) l.unshift(mesAntes(l[0])); return l; }
+  const sinLeer = () => { const v = RF.lee('leido:' + yo, 0); return mesesChat().flatMap(mensajes).filter(m => m.de !== yo && m.ts > v).length; };
+  const enlaces = t => esc(t).replace(/https?:\/\/[^\s<]+/g, u => `<a target="_blank" rel="noopener" style="color:#fff" href="${u}">${u}</a>`);
+  function pintarChat(abajo) {
+    const c = $('#msjs'); if (!c) return;
+    const cerca = abajo || c.scrollHeight - c.scrollTop - c.clientHeight < 90, l = mesesChat().flatMap(mensajes);
+    let d = '', h = '<button class="lnk" data-a="antes" style="align-self:center">Ver mensajes anteriores</button>';
+    for (const m of l) {
+      const f = RF.aISO(new Date(m.ts));
+      if (f !== d) { d = f; h += `<p class="sep">${f === hoy() ? 'Hoy' : fLarga(f)}</p>`; }
+      const env = RF.doc(m.n).base.mensajes[m.id];
+      h += `<div class="ms ${m.de === yo ? 'yo' : ''}">${enlaces(m.t)}<time>${hora(m.ts)}${m.de === yo && !env ? ', pendiente de enviar' : ''}</time></div>`;
+    }
+    if (!l.length) h = `<p class="vacio" style="margin:auto;text-align:center">Aún no hay mensajes. Lo que escriban aquí solo lo ven ustedes dos.</p>`;
+    c.innerHTML = h;
+    if (cerca) c.scrollTop = c.scrollHeight;
+    if (!document.hidden && l.length) RF.guarda('leido:' + yo, Math.max(RF.lee('leido:' + yo, 0), ...l.map(m => m.ts)));
+    if (nativo && !document.hidden) nativo.leido(RF.lee('leido:' + yo, 0));
+    $('#chatEstado').textContent = RF.conexion() ? '' : 'Conecta GitHub en Ajustes para que los mensajes lleguen.';
+    cuentas();
+  }
+
+  // El chat ocupa justo lo que queda entre la cabecera y el menú de abajo, o el teclado del celular.
+  function acomodarChat() {
+    const c = $('.chat'), e = document.documentElement;
+    e.classList.toggle('en-chat', !!c);
+    if (!c) return;
+    const m = $('#msjs'), abajo = m.scrollHeight - m.scrollTop - m.clientHeight < 90, vv = window.visualViewport;
+    const cab = $('.arriba'), nav = $('.abajo'), y = vv ? vv.offsetTop : 0, alto = vv ? vv.height : innerHeight;
+    if (cab.offsetHeight) {
+      const arriba = Math.max(cab.getBoundingClientRect().bottom, y);
+      c.style.top = arriba + 'px';
+      c.style.height = Math.max(150, y + alto - arriba - nav.offsetHeight) + 'px';
+    } else {
+      c.style.top = '';
+      c.style.height = Math.max(260, innerHeight - (c.getBoundingClientRect().top + scrollY) - 24) + 'px';
+    }
+    if (abajo) m.scrollTop = m.scrollHeight;
+  }
+  const escribiendo = si => { document.documentElement.classList.toggle('escribiendo', si); acomodarChat(); };
+  document.addEventListener('focusin', e => { if (e.target.closest('.redac textarea') && matchMedia('(pointer:coarse)').matches) escribiendo(true); });
+  // Al tocar Enviar el campo pierde el foco un instante: se espera para que el botón no se mueva.
+  document.addEventListener('focusout', e => { if (e.target.closest('.redac')) setTimeout(() => { if (!document.activeElement || !document.activeElement.closest('.redac')) escribiendo(false); }, 250); });
+  addEventListener('resize', acomodarChat);
+  addEventListener('scroll', acomodarChat, { passive: true });
+  if (window.visualViewport) for (const x of ['resize', 'scroll']) visualViewport.addEventListener(x, acomodarChat);
+
+  /* ---------- Marco y rutas ---------- */
+  const NAV = { inicio: 'Inicio', recordatorios: 'Recordatorios', tareas: 'Tareas', calendario: 'Calendario', chat: 'Chat', clientes: 'Clientes', proyectos: 'Proyectos', cobros: 'Cobros', ajustes: 'Ajustes' };
+  const ruta = () => { const [v, a] = location.hash.slice(1).split('/'); return [Object.hasOwn(VISTAS, v) ? v : 'inicio', a]; };
+
+  function pintarTodo() {
+    yo = leerSesion();
+    if (!yo) return pintarEntrada();
+    const enl = (k, t = NAV[k]) => `<a class="nav" href="#${k}" data-nav="${k}">${ic(k)}${t}${k === 'chat' ? '<span class="cuenta" data-cuenta hidden></span>' : ''}</a>`;
+    app.innerHTML = `<div class="arriba"><a href="#inicio">${logo('RF Panel, inicio')}</a><button class="sinc" data-a="sincronizar"><i></i><span></span></button></div>
+    <div class="marco"><aside class="lado"><a class="logo" href="#inicio">${logo('RF Panel, inicio')}</a><nav aria-label="Principal">${Object.keys(NAV).map(k => enl(k)).join('')}</nav><div class="pie"><button class="sinc" data-a="sincronizar"><i></i><span></span></button><span class="chico">${esc(usu(yo).nombre)}, <button class="lnk" data-a="salir">cerrar sesión</button></span>${firma}</div></aside><main id="vista"></main></div>
+    <nav class="abajo" aria-label="Principal">${['inicio', 'tareas', 'calendario', 'chat', 'mas'].map(k => `<a href="#${k}" data-nav="${k}">${ic(k)}${NAV[k] || 'Más'}${k === 'chat' ? '<span class="cuenta" data-cuenta hidden></span>' : ''}</a>`).join('')}</nav>`;
+    pintarVista(true); if (nativo) { const c = RF.conexion() || {}; nativo.sesion(yo, c.repo || '', c.token || ''); tomarDelWidget(); if (!c.repo) avisarNativo(); } RF.sincronizar(); revisarAvisos();
+  }
+
+  function pintarEntrada(sel) {
+    const u = sel || (RF.lee('ultimo') === 'Jordi' ? 'jordi' : 'andy');
+    app.innerHTML = `<div class="entrada"><div class="marca">${logo('RF Creative Studio')}</div><div class="caja"><h1>RF Panel</h1><p class="suave" style="margin-top:8px">El trabajo del estudio, en un solo lugar.</p>
+    <form data-f="entrar"><fieldset class="quien"><legend class="campo" style="margin-bottom:8px"><span>¿Quién entra?</span></legend>${['andy', 'jordi'].map(k => `<label><input type="radio" name="u" value="${k}" ${k === u ? 'checked' : ''}><b>${esc(usu(k).nombre)}</b><span class="chico suave">${esc(usu(k).area)}</span></label>`).join('')}</fieldset>
+    <label class="campo"><span>Contraseña</span><input name="clave" type="password" required autocomplete="current-password"></label><label class="op"><input type="checkbox" name="rec" ${nativo ? 'checked' : ''}> Mantener la sesión en este dispositivo</label><p class="error" role="alert"></p><div><button class="b pri">Entrar</button></div></form>${firma}</div></div>`;
+  }
+
+  function pintarVista(nueva) {
+    const v = $('#vista'); if (!v) return;
+    const [r, a] = ruta();
+    if (r === 'chat' && !nueva && $('#msjs')) return pintarChat();
+    if (r === 'ajustes' && !nueva) return pintarSinc();
+    if (r === 'recordatorios' && !nueva && $('#recs')) { $('#recs').innerHTML = listaRec(); return pintarSinc(); }
+    const f = v.contains(document.activeElement) ? document.activeElement : null;
+    const sel = f && (f.id ? '#' + f.id : f.dataset.a ? '[data-a="' + f.dataset.a + '"]' + ['t', 'id', 'v'].filter(k => f.dataset[k]).map(k => `[data-${k}="${CSS.escape(f.dataset[k])}"]`).join('') : '');
+    const cur = f && f.id === 'busca' ? f.selectionStart : null;
+    const prueba = r !== 'chat' && RF.claveDePrueba(yo) ? `<div class="cinta"><span>Sigues con la contraseña de prueba.</span>${r === 'ajustes' ? '' : '<a class="lnk" href="#ajustes">Cambiarla</a>'}</div>` : '';
+    if (nueva && r === 'calendario' && /^\d{4}-\d\d-\d\d$/.test(a || '')) { ui.dia = a; ui.mes = a.slice(0, 7); }
+    v.innerHTML = prueba + VISTAS[r](a && decodeURIComponent(a)) + (r === 'chat' ? '' : `<div class="pievista">${firma}</div>`);
+    if (sel && !nueva) { const n = $(sel, v); if (n) { n.focus({ preventScroll: true }); if (cur !== null) n.setSelectionRange(cur, cur); } }
+    const act = r === 'cliente' ? 'clientes' : r;
+    app.querySelectorAll('[data-nav]').forEach(n => { const k = n.dataset.nav; k === act || k === 'mas' && ['recordatorios', 'clientes', 'proyectos', 'cobros', 'ajustes'].includes(act) ? n.setAttribute('aria-current', 'page') : n.removeAttribute('aria-current'); });
+    document.title = (NAV[act] || 'Más') + ' | RF Panel';
+    if (nueva) scrollTo(0, 0);
+    document.documentElement.classList.remove('escribiendo'); acomodarChat();
+    if (r === 'chat') { pintarChat(true); RF.traerChat(mesAntes(RF.mesChat())).then(() => pintarChat(true)); }
+    cuentas(); pintarSinc();
+  }
+  function cuentas() { const n = sinLeer(); if (!nativo && navigator.setAppBadge) navigator.setAppBadge(n).catch(() => {}); app.querySelectorAll('[data-cuenta]').forEach(e => { e.hidden = !n; e.textContent = n > 99 ? '99+' : n; }); }
+  function pintarSinc() {
+    const e = RF.estado(), con = RF.conexion(), fase = con ? e.fase : 'local';
+    const t = { local: 'Solo en este dispositivo', enviando: 'Sincronizando', listo: 'Al día', sinred: 'Sin internet', error: 'No se pudo sincronizar' }[fase];
+    app.querySelectorAll('.sinc').forEach(b => { b.className = 'sinc ' + fase; $('span', b).textContent = t; b.title = e.error || ''; });
+    const s = $('#sincTxt'); if (s) s.textContent = !con ? 'Ahora mismo todo queda solo en este dispositivo. Conecta el repositorio privado para que Andy y Jordi vean lo mismo. La guía LEEME trae los pasos.' : e.error || (e.ultima ? `Conectado a ${con.repo}. Última sincronización: ${hora(e.ultima)}` : `Conectando con ${con.repo}.`);
+  }
+
+  /* ---------- Avisos ---------- */
+  async function notificar(titulo, texto, ir, tag) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const o = { body: texto, icon: 'img/icono-192.png', tag, data: { ir } };
+    try { const r = await navigator.serviceWorker.getRegistration(); r ? await r.showNotification(titulo, o) : new Notification(titulo, o); } catch { /* el sistema no lo permitió */ }
+  }
+  // Avisos del día anterior, del mismo día, de cierre y por hora. Con la app de Android los manda el celular.
+  function revisarAvisos() {
+    if (!yo || nativo || !('Notification' in window) || Notification.permission !== 'granted') return;
+    const ya = Date.now(), ult = RF.lee('ultimoAviso:' + yo, 0);
+    if (ya - ult < 2e4) return;
+    RF.guarda('ultimoAviso:' + yo, ya);
+    if (ult) for (const x of RF.avisosEntre(RF.panel(), yo, Math.max(ult, ya - 216e5), ya)) notificar(x.titulo, x.texto, '#recordatorios', x.clave);
+  }
+  function textoAviso(u) {
+    const l = RF.pendientes(RF.panel(), u, Number(usu(u).dias) || 3), a = RF.avanceHoy(RF.panel(), u);
+    return `Hola ${nom(u)}, esto es lo que tienes por vencer en RF Panel:\n\n${l.map(x => `• ${x.titulo}${x.detalle ? ` (${x.detalle})` : ''}: ${x.fecha ? plazo(x.fecha).toLowerCase() : 'urgente, sin fecha'}`).join('\n') || 'Nada por vencer en estos días.'}${a === null ? '' : `\n\nAvance de hoy: ${a} %`}`;
+  }
+
+  /* ---------- Ejemplo y respaldo ---------- */
+  const COLS = ['clientes', 'proyectos', 'cobros', 'tareas', 'fechas'];
+  const hayEjemplo = () => COLS.some(c => Object.values(RF.panel()[c]).some(x => x.ejemplo));
+  function cargarEjemplo() {
+    const h = hoy(), d = n => sumaDias(h, n), e = { ejemplo: true };
+    RF.cambiar('panel', p => {
+      Object.assign(p.clientes, { ej1: { nombre: 'Café Montaña (ejemplo)', contacto: 'Laura Mora', wa: '', correo: '', servicio: 'Manejo de redes', etapa: 'Cliente', prioridad: 'Alta', resp: 'jordi', ...e }, ej2: { nombre: 'Taller El Pino (ejemplo)', contacto: 'Marco Solís', servicio: 'Desarrollo web', etapa: 'Cliente', prioridad: 'Media', resp: 'andy', ...e }, ej3: { nombre: 'Clínica Vital (ejemplo)', contacto: 'Ana Rojas', servicio: 'Paquete completo', etapa: 'Propuesta enviada', prioridad: 'Urgente', resp: 'ambos', seguimiento: d(1), ...e } });
+      Object.assign(p.proyectos, { ej4: { nombre: 'Sitio web del taller', cliente: 'ej2', resp: 'andy', area: 'Desarrollo web', estado: 'En curso', prioridad: 'Alta', fecha: d(3), ...e } });
+      Object.assign(p.cobros, { ej5: { cliente: 'ej1', concepto: 'Mensualidad de redes', monto: 60000, moneda: 'CRC', fecha: d(2), dia: deISO(d(2)).getDate(), repite: 'mensual', pagado: '', ...e }, ej6: { cliente: 'ej2', concepto: 'Segundo pago del sitio', monto: 150, moneda: 'USD', fecha: d(-1), repite: 'unico', pagado: '', ...e } });
+      Object.assign(p.tareas, { ej7: { titulo: 'Imágenes para redes', resp: 'jordi', fecha: h, tipo: 'cantidad', meta: 4, hecho: 3, unidad: 'imágenes', cliente: 'ej1', area: 'Diseño digital', prioridad: 'Alta', puntos: {}, ...e }, ej8: { titulo: 'Página de servicios', resp: 'andy', fecha: h, tipo: 'lista', meta: 1, hecho: 0, proyecto: 'ej4', cliente: 'ej2', area: 'Desarrollo web', prioridad: 'Media', puntos: { a: { t: 'Diseño para celular', n: 0, ok: true }, b: { t: 'Textos e imágenes', n: 1, ok: true }, c: { t: 'Botón de WhatsApp', n: 2, ok: false } }, ...e } });
+      Object.assign(p.fechas, { ej9: { titulo: 'Promoción de Año Nuevo', tipo: 'Envío de promoción de marketing', resp: 'jordi', fecha: d(2), hora: '09:00', cliente: 'ej1', ...e }, ej10: { titulo: 'Revisar el sitio con el cliente', tipo: 'Revisión', resp: 'andy', fecha: d(1), hora: '15:00', cliente: 'ej2', ...e } });
+    });
+  }
+  function exportar() {
+    const chats = {};
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('rfpanel:doc:chat-')) { const n = k.slice(12); chats[n] = RF.doc(n).local; } }
+    const txt = JSON.stringify({ app: 'RF Panel', fecha: hoy(), panel: { ...RF.panel(), usuarios: undefined }, chats }, null, 1), nombre = `rf-panel-respaldo-${hoy()}.json`;
+    if (nativo) return nativo.guardar(nombre, txt);
+    const u = URL.createObjectURL(new Blob([txt], { type: 'application/json' }));
+    const a = document.createElement('a'); a.href = u; a.download = nombre; a.click(); setTimeout(() => URL.revokeObjectURL(u), 1e4);
+  }
+  async function importar(f) {
+    const obj = x => x && typeof x === 'object' && !Array.isArray(x);
+    let j; try { j = JSON.parse(await f.text()); } catch { /* se avisa abajo */ }
+    if (!j || j.app !== 'RF Panel' || !obj(j.panel) || !COLS.every(c => obj(j.panel[c]))) return toast('Ese archivo no es un respaldo de RF Panel.', true);
+    if (!await confirmar(`¿Recuperar el respaldo del ${j.fecha}?`, 'Los registros del respaldo reemplazan a los actuales con el mismo origen. Lo que se creó después se conserva.', 'Recuperar')) return;
+    RF.cambiar('panel', p => { for (const c of COLS) Object.assign(p[c], j.panel[c]); });
+    for (const [n, c] of Object.entries(obj(j.chats) ? j.chats : {})) if (/^chat-\d{4}-\d\d$/.test(n) && obj(c.mensajes)) RF.cambiar(n, d => { d.mensajes = { ...c.mensajes, ...d.mensajes }; });
+    toast('Respaldo recuperado');
+  }
+
+  /* ---------- Acciones ---------- */
+  let instalar = null;
+  const esIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+  const instalada = () => !!nativo || matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const puedeInstalar = () => !instalada() && !RF.lee('sinInstalar') && location.protocol === 'https:' && (!!instalar || esIOS);
+
+  // Apertura: una vuelta completa del fuego (2 s) y luego la app. Un toque la salta; al recargar no se repite.
+  (() => {
+    const p = $('#portada'), im = $('img', p), nav = performance.getEntriesByType('navigation')[0];
+    let fin = false;
+    const cerrar = () => {
+      if (fin) return; fin = true;
+      app.inert = false; p.classList.add('fuera'); setTimeout(() => p.remove(), 450);
+    };
+    if (nav && nav.type === 'reload') { fin = true; p.remove(); return; }
+    app.inert = true;
+    p.addEventListener('click', cerrar);
+    document.addEventListener('keydown', cerrar, { once: true });
+    const contar = () => setTimeout(cerrar, 2300);
+    if (im.complete) contar(); else { im.addEventListener('load', contar); im.addEventListener('error', cerrar); }
+    setTimeout(cerrar, 6000); // con internet lento no se queda esperando
+  })();
+  const abrirUrl = u => { const a = document.createElement('a'); a.href = u; a.target = '_blank'; a.rel = 'noopener'; a.click(); };
+  const ACC = {
+    ruta: d => { location.hash = d.v; },
+    ir: d => { location.hash = '#cliente/' + d.id; },
+    nuevo: d => abrirForma(d.t, null, d.extra ? JSON.parse(d.extra) : {}),
+    editar: d => abrirForma(d.t, d.id),
+    pest: d => { if (d.t === 'inicio') ui.inicio = d.v; if (d.t === 'verRec') ui.rec = d.v; if (d.t === 'verTareas') ui.tareas.ver = d.v; if (d.t === 'verClientes') ui.clientes = d.v; if (d.t === 'verCobros') ui.cobros = d.v; pintarVista(); },
+    paso: d => RF.cambiar('panel', p => { const t = p.tareas[d.id]; t.hecho = Math.max(0, Math.min(t.meta, (t.hecho || 0) + Number(d.v))); t.fin = t.hecho === t.meta ? hoy() : ''; }),
+    punto: (d, el) => RF.cambiar('panel', p => { const t = p.tareas[d.id]; t.puntos[d.v].ok = el.checked; t.fin = RF.avanceTarea(t) === 1 ? hoy() : ''; }),
+    avanzar: d => { const c = RF.camposAvance(RF.panel(), d.t, d.id); if (!c) return; const col = d.t === 'tarea' ? 'tareas' : 'fechas'; RF.cambiar('panel', p => { Object.assign(p[col][d.id], c); }); if (c.hecho === true || c.fin) toast('Hecho'); },
+    widget: d => { if (!nativo.fijarWidget(d.v)) toast('Mantén presionada la pantalla de inicio, toca Widgets y busca RF Panel.'); },
+    permiso: () => nativo.permiso(),
+    hecha: (d, el) => RF.cambiar('panel', p => { p.fechas[d.id].hecho = el.checked; }),
+    pagado: d => { const si = !RF.panel().cobros[d.id].pagado; RF.cambiar('panel', p => RF.marcarPagado(p, d.id, si)); toast(si ? 'Marcado como pagado' : 'Pago quitado'); },
+    recordar: d => { const c = RF.panel().cobros[d.id], cl = RF.panel().clientes[c.cliente], n = faltan(c.fecha); abrirUrl(urlWa(cl.wa, `Hola${cl.contacto ? ' ' + cl.contacto.split(' ')[0] : ''}, le saludamos de RF Creative Studio. Le recordamos el pago de ${plata(c.monto, c.moneda)} por ${c.concepto}, con fecha ${fmt({ day: 'numeric', month: 'long' }, c.fecha)}${n < 0 ? ', que está pendiente' : ''}. ¡Muchas gracias!`)); },
+    dia: d => { ui.dia = d.v; ui.mes = d.v.slice(0, 7); pintarVista(); },
+    mes: d => { if (d.v === '0') { ui.dia = hoy(); ui.mes = null; } else { const [a, m] = ui.mes.split('-').map(Number); ui.mes = RF.aISO(new Date(a, m - 1 + Number(d.v), 1)).slice(0, 7); ui.dia = ui.mes === hoy().slice(0, 7) ? hoy() : ui.mes + '-01'; } pintarVista(); },
+    antes: async () => { const n = mesAntes(mesesChat()[0]), hay = await RF.traerChat(n); if (hay) { ui.chatDesde = n; pintarChat(); } else toast('No hay mensajes en el mes anterior.'); },
+    ejemplo: cargarEjemplo,
+    quitarEjemplo: async () => { if (await confirmar('¿Borrar los datos de ejemplo?', 'Lo que ustedes crearon se conserva.', 'Borrar')) { RF.cambiar('panel', p => { for (const c of COLS) for (const [i, x] of Object.entries(p[c])) if (x.ejemplo) delete p[c][i]; }); toast('Ejemplo borrado'); pintarVista(true); } },
+    avisarWa: () => abrirUrl(urlWa(usu(otro()).wa, textoAviso(otro()))),
+    avisarCorreo: () => { location.href = `mailto:${encodeURIComponent(usu(otro()).correo).replace('%40', '@')}?subject=${encodeURIComponent('Pendientes de RF')}&body=${encodeURIComponent(textoAviso(otro()))}`; },
+    sincronizar: () => { if (!RF.conexion()) { location.hash = '#ajustes'; return; } RF.sincronizar().then(() => { const e = RF.estado(); toast(e.error || 'Todo al día', !!e.error); }); },
+    desconectar: async () => { if (await confirmar('¿Desconectar este dispositivo?', 'Los datos siguen en GitHub y en este dispositivo, pero deja de actualizarse.', 'Desconectar')) { RF.desconectar(); avisarNativo(true); pintarVista(true); } },
+    restablecer: async () => { const u = otro(); if (await confirmar(`¿Restablecer la contraseña de ${nom(u)}?`, `Vuelve a ser la de prueba. ${nom(u)} debe cambiarla al entrar.`, 'Restablecer')) { const s = RF.semilla().usuarios[u]; RF.cambiar('panel', p => { p.usuarios[u].sal = s.sal; p.usuarios[u].hash = s.hash; }); toast('Contraseña restablecida'); } },
+    notificar: async () => { await Notification.requestPermission(); revisarAvisos(); pintarVista(true); },
+    instalar: async () => {
+      if (instalar) { const i = instalar; instalar = null; await i.prompt(); return pintarVista(true); }
+      await confirmar('Instalar RF Panel', esIOS ? 'En Safari, toca Compartir y luego «Agregar a pantalla de inicio».' : 'Abre el menú del navegador (los tres puntos) y toca «Instalar app» o «Agregar a pantalla principal».', 'Entendido', true);
+    },
+    noInstalar: () => { RF.guarda('sinInstalar', true); pintarVista(); },
+    exportar, importar: () => $('#archivo').click(), salir
+  };
+  const FORM = {
+    async entrar(f, err) {
+      const u = f.u.value;
+      if (!await RF.verificar(u, f.clave.value)) { err('La contraseña no coincide.'); f.clave.select(); return; }
+      abrirSesion(u, f.rec.checked); pintarTodo();
+    },
+    recordar(f, err) {
+      const t = f.t.value.trim();
+      if (!t) { err('Escribe qué hay que recordar.'); return f.t.focus(); }
+      if (!f.fecha.value) return err('Elige el día.');
+      RF.cambiar('panel', p => { p.tareas[RF.id()] = RF.nuevoRecordatorio(t, f.fecha.value, f.hora.value, f.resp.value, yo); });
+      toast(f.resp.value === yo ? 'Recordatorio agregado' : `Recordatorio agregado para ${f.resp.value === 'ambos' ? 'los dos' : nom(f.resp.value)}`);
+      f.t.value = ''; f.hora.value = ''; f.t.focus();
+    },
+    async github(f, err, b) { b.textContent = 'Conectando'; try { await RF.conectar(f.repo.value, f.token.value); toast('Conectado. Los dos verán los mismos datos.'); yo = leerSesion(); avisarNativo(true); yo ? pintarVista(true) : pintarTodo(); } catch (e) { err(e.message); b.textContent = 'Conectar'; } },
+    async clave(f, err) {
+      if (!await RF.verificar(yo, f.a.value)) return err('La contraseña actual no coincide.');
+      if (f.n.value.length < 6) return err('La nueva necesita al menos 6 caracteres.');
+      if (f.n.value !== f.r.value) return err('Las dos contraseñas nuevas no son iguales.');
+      const rec = !!RF.lee('sesion');
+      cambiandoClave = true; await RF.ponerClave(yo, f.n.value); abrirSesion(yo, rec); cambiandoClave = false;
+      toast('Contraseña cambiada'); pintarVista(true);
+    },
+    avisos(f, err) { if (!f.checkValidity()) return err('Revisa los días (1 a 30) y el correo.'); RF.cambiar('panel', p => Object.assign(p.usuarios[yo], { dias: Number(f.dias.value), avV: f.avV.value || '18:00', avM: f.avM.value || '08:00', avC: f.avC.value || '16:00', wa: f.wa.value.trim(), correo: f.correo.value.trim() })); toast('Avisos guardados'); },
+    mensaje(f) { const t = f.t.value.trim(); if (!t) return; f.t.value = ''; f.t.style.height = ''; RF.guarda('borrador', null); RF.cambiar(RF.mesChat(), d => { d.mensajes[RF.id()] = { de: yo, t, ts: Date.now() }; }); acomodarChat(); pintarChat(true); f.t.focus(); }
+  };
+  let cambiandoClave = false;
+
+  document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b && !dlg.contains(b) && b.type !== 'checkbox') ACC[b.dataset.a](b.dataset, b); });
+  document.addEventListener('change', e => { const b = e.target; if (b.id === 'archivo') { if (b.files[0]) importar(b.files[0]); b.value = ''; } else if (b.dataset && b.dataset.a && b.type === 'checkbox') ACC[b.dataset.a](b.dataset, b); });
+  document.addEventListener('submit', async e => {
+    const n = e.target.dataset.f; if (!n) return;
+    e.preventDefault();
+    const p = $('.error', e.target), b = $('button.pri', e.target);
+    if (p) p.textContent = '';
+    if (b) b.disabled = true;
+    try { await FORM[n](e.target.elements, t => { p.textContent = t; }, b); } catch (x) { console.error(x); if (p) p.textContent = 'No se pudo completar. Vuelve a intentarlo.'; } finally { if (b) b.disabled = false; }
+  });
+  document.addEventListener('input', e => {
+    if (e.target.id === 'busca') { ui.busca = e.target.value; pintarVista(); }
+    const r = e.target.closest('.redac'); if (r) { RF.guarda('borrador', e.target.value); e.target.style.height = 'auto'; e.target.style.height = e.target.scrollHeight + 2 + 'px'; acomodarChat(); }
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.closest('.redac textarea') && matchMedia('(pointer:fine)').matches) { e.preventDefault(); e.target.form.requestSubmit(); } });
+  addEventListener('hashchange', () => { if (yo) pintarVista(true); });
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); instalar = e; if (yo && ruta()[0] === 'ajustes') pintarVista(true); else if (yo && ruta()[0] === 'inicio') pintarVista(); });
+  addEventListener('appinstalled', () => { instalar = null; toast('RF Panel quedó instalado'); if (yo) pintarVista(); });
+
+  /* ---------- Cambios que llegan ---------- */
+  // Le pasa a Android los datos para el widget y los avisos. Si hay conexión, solo cuando ya están al día o el cambio salió de aquí.
+  function avisarNativo(sesion) {
+    if (!nativo) return;
+    const u = yo || leerSesion(); if (!u) return;
+    if (sesion) { const c = RF.conexion() || {}; nativo.sesion(u, c.repo || '', c.token || ''); }
+    nativo.datos(JSON.stringify(RF.panel()));
+    const n = RF.mesChat();
+    for (const m of [mesAntes(n), n]) nativo.chat(m, JSON.stringify(RF.doc(m).local));
+    nativo.leido(RF.lee('leido:' + u, 0));
+  }
+  // Recoge lo que se hizo desde el widget y todavía no llegó a GitHub.
+  function tomarDelWidget() {
+    if (!nativo || !yo) return;
+    const ops = JSON.parse(nativo.pendientes() || '[]');
+    for (const n of new Set(ops.map(o => o.doc || 'panel'))) RF.cambiar(n, p => RF.aplicar(p, ops.filter(o => (o.doc || 'panel') === n)));
+    if (ops.length) { nativo.recibidos(JSON.stringify(ops.map(o => o.id))); }
+  }
+  window.RFVolver = () => { tomarDelWidget(); if (yo) RF.sincronizar(); };
+
+  RF.escuchar(({ estado, cambio, antes }) => {
+    if (!yo) { return; }
+    if (!RF.conexion() || estado.fase === 'listo' || cambio && !antes) avisarNativo();
+    if (cambio && !cambiandoClave && usu(yo).hash !== (RF.lee('sesion') || JSON.parse(sessionStorage.getItem('rfpanel:sesion') || '{}')).h) { toast('La contraseña cambió. Entra de nuevo.'); return salir(); }
+    if (cambio) pintarVista(); else { pintarSinc(); if (ruta()[0] === 'chat') pintarChat(); }
+    if (!antes || !cambio) return;
+    const u = otro(), a = RF.avanceHoy(antes, u), b = RF.avanceHoy(RF.panel(), u);
+    if (b !== null && b !== a && b > (a || 0)) { toast(`${nom(u)} lleva ${b} % de su trabajo de hoy`); if (document.hidden) notificar(`${nom(u)} lleva ${b} %`, 'Avance de su trabajo de hoy', '#tareas/' + u, 'avance'); }
+    const n = sinLeer(), ult = mensajes(RF.mesChat()).filter(m => m.de === u).at(-1);
+    if (n && ult && ult.ts > RF.lee('avisoChat', 0)) { RF.guarda('avisoChat', ult.ts); if (document.hidden) notificar(nom(u), ult.t.slice(0, 160), '#chat', 'chat'); else if (ruta()[0] !== 'chat') toast(`${nom(u)}: ${ult.t.slice(0, 80)}`); }
+    revisarAvisos();
+  });
+
+  // Consulta cada 3 segundos en el chat y cada 20 en lo demás. En segundo plano, cada minuto.
+  let ultimaVez = 0, diaActual = hoy();
+  setInterval(() => {
+    if (!yo) return;
+    if (hoy() !== diaActual) { diaActual = hoy(); pintarVista(); revisarAvisos(); }
+    const cada = document.hidden ? 6e4 : ruta()[0] === 'chat' ? 3e3 : 2e4;
+    revisarAvisos();
+    if (Date.now() - ultimaVez >= cada - 100) { ultimaVez = Date.now(); RF.sincronizar(); }
+  }, 1000);
+  addEventListener('online', () => yo && RF.sincronizar());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && yo) { RF.sincronizar(); if (ruta()[0] === 'chat') pintarChat(); } });
+
+  if (!nativo && 'serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+    navigator.serviceWorker.addEventListener('message', e => { if (e.data && /^#\w+/.test(e.data.ir)) location.hash = e.data.ir; });
+  }
+  pintarTodo();
+})();
