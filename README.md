@@ -1,8 +1,8 @@
 # RF Panel
 
-App de gestión de [RF Creative Studio](https://rfcreativestudio.com/): clientes, cobros, tareas, recordatorios, calendario y chat.
+App de gestión de [RF Creative Studio](https://rfcreativestudio.com/): clientes, cobros, cotizaciones, reportes, tareas, recordatorios, calendario y chat.
 
-Es una PWA: se abre en el navegador y se instala en iPhone, Android y computadora. No usa dependencias ni paso de compilación.
+Es una PWA: se abre en el navegador y se instala en iPhone, Android y computadora. No necesita compilación. Los PDF usan jsPDF (MIT), incluida en `pdf/`.
 
 Este repositorio solo tiene el código. Los datos se guardan en un repositorio privado aparte.
 

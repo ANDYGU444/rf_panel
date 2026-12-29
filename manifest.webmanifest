@@ -62,22 +62,6 @@
       ]
     }
   ],
-  "screenshots": [
-    {
-      "src": "img/captura-celular.webp",
-      "sizes": "780x1688",
-      "type": "image/webp",
-      "form_factor": "narrow",
-      "label": "Avance del día y pendientes"
-    },
-    {
-      "src": "img/captura-computadora.webp",
-      "sizes": "1280x800",
-      "type": "image/webp",
-      "form_factor": "wide",
-      "label": "RF Panel en computadora"
-    }
-  ],
   "categories": [
     "business",
     "productivity"

@@ -5,12 +5,12 @@ const RF = (() => {
   const API = 'https://api.github.com';
 
   /* ---------- Datos iniciales ---------- */
-  // Claves de prueba: Andy 1234, Jordi 5678. Se guardan cifradas (PBKDF2), nunca en texto.
+  // Contraseñas iniciales. Aquí solo está su huella (PBKDF2), nunca el texto. Cada uno la cambia al entrar.
   const semilla = () => ({
     version: 1,
     usuarios: {
-      andy: { nombre: 'Andy', area: 'Desarrollo web y software', sal: 'rf-prueba-andy', hash: '34d80d58e3a10895ac6005d951a4492289867752e7dc3fe9f7e3c3fcc2770b56', wa: '', correo: '', dias: 3 },
-      jordi: { nombre: 'Jordi', area: 'Marketing, diseño y redes', sal: 'rf-prueba-jordi', hash: '42efa957c4f5b5a02cb58ed22efa7f54db89d721da55f4ba623aa1c145a8fd73', wa: '', correo: '', dias: 3 }
+      andy: { nombre: 'Andy', area: 'Desarrollo web y software', sal: 'rf-inicial-andy-1', hash: '0080c71368d2421215a82c5b6828fe33fddbeb2a0349faed6c35eefd6e572bda', wa: '', correo: '', dias: 3 },
+      jordi: { nombre: 'Jordi', area: 'Marketing, diseño y redes', sal: 'rf-inicial-jordi-1', hash: '2a2d346982d2940b9d87f149930256b54b81611c81c75dcece6fd87511097e9e', wa: '', correo: '', dias: 3 }
     },
     clientes: {}, proyectos: {}, cobros: {}, tareas: {}, fechas: {}
   });
@@ -64,8 +64,18 @@ const RF = (() => {
   const docs = {};
   const mesChat = (d = new Date()) => `chat-${d.getFullYear()}-${dos(d.getMonth() + 1)}`;
   const ruta = n => n === 'panel' ? 'panel.json' : `chat/${n.slice(5)}.json`;
+  // Arregla lo guardado por versiones anteriores: contraseñas viejas de prueba y datos de muestra.
+  function limpiar(d) {
+    if (d.limpio === 1) return;
+    const nueva = semilla().usuarios;
+    if (!d.sha) for (const u of Object.keys(nueva)) for (const x of [d.local, d.base]) if (x.usuarios[u] && x.usuarios[u].sal === 'rf-prueba-' + u) { x.usuarios[u].sal = nueva[u].sal; x.usuarios[u].hash = nueva[u].hash; }
+    if (!d.local.cotizaciones) d.local.cotizaciones = {};
+    for (const c of ['clientes', 'proyectos', 'cobros', 'tareas', 'fechas', 'cotizaciones']) for (const [i, x] of Object.entries(d.local[c])) if (x.ejemplo) delete d.local[c][i];
+    d.limpio = 1;
+  }
   function doc(n) {
     if (!docs[n]) docs[n] = lee('doc:' + n) || { local: vacio(n), base: vacio(n), sha: null, etag: null };
+    if (n === 'panel') limpiar(docs[n]);
     return docs[n];
   }
   const persistir = n => { if (!guarda('doc:' + n, docs[n])) avisar({ error: 'Este dispositivo no tiene espacio para guardar. Conecta GitHub o libera espacio.' }); };
@@ -77,6 +87,7 @@ const RF = (() => {
   function cambiar(n, fn) {
     const d = doc(n);
     fn(d.local);
+    if (n === 'panel') repetir(d.local);
     persistir(n);
     avisar({}, true);
     clearTimeout(cambiar.t);
@@ -148,7 +159,8 @@ const RF = (() => {
     }
     let remoto;
     try { remoto = JSON.parse(deB64(b64)); } catch { throw new Fallo('El archivo ' + ruta(n) + ' está dañado en GitHub. Recupera una versión anterior desde su historial.', 422); }
-    const nuevo = fusionar(d.base, d.local, remoto), cambio = !igual(nuevo, d.local);
+    const nuevo = fusionar(d.base, d.local, remoto); if (n === 'panel') { if (!nuevo.cotizaciones) nuevo.cotizaciones = {}; repetir(nuevo); }
+    const cambio = !igual(nuevo, d.local);
     d.local = nuevo; d.base = remoto; d.sha = j.sha; d.etag = r.headers.get('etag');
     persistir(n);
     return cambio;
@@ -236,13 +248,61 @@ const RF = (() => {
     return promedio(Object.values(p.tareas).filter(t => t.proyecto === idp)) ?? 0;
   }
 
+  /* ---------- Tareas que se repiten ---------- */
+  // Al terminar una se crea la siguiente. El identificador sale de la fecha, así que dos dispositivos no la duplican.
+  function repetir(p) {
+    for (const [i, t] of Object.entries(p.tareas)) {
+      if (!t.repite || !t.fecha) continue;
+      const lista = avanceTarea(t) === 1;
+      if (lista && !t.sig) {
+        const dia = t.dia || deISO(t.fecha).getDate(), serie = t.serie || i, fin = t.fin || hoy();
+        let f = t.fecha;
+        do { f = t.repite === 'mensual' ? mesSiguiente(f, dia) : sumaDias(f, t.repite === 'semanal' ? 7 : 1); } while (f <= fin || t.repite === 'habil' && [0, 6].includes(deISO(f).getDay()));
+        const sig = `${serie}-${f}`;
+        if (!p.tareas[sig]) p.tareas[sig] = { ...copia(t), serie, dia, fecha: f, hecho: 0, fin: '', sig: '', puntos: Object.fromEntries(Object.entries(t.puntos || {}).map(([k, x]) => [k, { ...x, ok: false }])) };
+        t.sig = sig;
+      } else if (!lista && t.sig) { // se desmarcó: la siguiente sobra si nadie la ha tocado
+        const s = p.tareas[t.sig]; if (s && avanceTarea(s) === 0) delete p.tareas[t.sig];
+        t.sig = '';
+      }
+    }
+  }
+
   /* ---------- Cobros ---------- */
   function marcarPagado(p, idc, si) {
     const c = p.cobros[idc]; c.pagado = si ? hoy() : '';
     if (c.repite !== 'mensual') return;
     const f = mesSiguiente(c.fecha, c.dia), serie = c.serie || idc, sig = `${serie}-${f.slice(0, 7)}`;
-    if (si && !p.cobros[sig]) p.cobros[sig] = { ...c, serie, fecha: f, pagado: '' };
+    if (si && !p.cobros[sig]) p.cobros[sig] = { ...c, serie, fecha: f, pagado: '', recibo: '' };
     if (!si && p.cobros[sig] && !p.cobros[sig].pagado) delete p.cobros[sig];
+  }
+
+  /* ---------- Cotizaciones, recibos y reporte ---------- */
+  const EMPRESA = { nombre: 'RF Creative Studio', cedula: '', telefono: '', correo: '', web: 'rfcreativestudio.com', direccion: 'Costa Rica', pago: '', condiciones: 'Se inicia con el 50 % y el resto se paga contra entrega.', validez: 15 };
+  const empresa = p => ({ ...EMPRESA, ...(p.empresa || {}) });
+  const cent = n => Math.round((n + Number.EPSILON) * 100) / 100;
+  function totales(q) {
+    const r = Math.round; // colones enteros, sin céntimos
+    const sub = r(Object.values(q.lineas || {}).reduce((s, l) => s + r((l.c || 0) * (l.p || 0)), 0));
+    const desc = r(sub * (q.desc || 0) / 100), iva = r((sub - desc) * (q.iva || 0) / 100);
+    return { sub, desc, iva, total: sub - desc + iva };
+  }
+  // COT-2026-001, REC-2026-001: el siguiente número libre del año.
+  function siguienteNum(p, pre) {
+    const ini = `${pre}-${hoy().slice(0, 4)}-`, usados = pre === 'COT' ? Object.values(p.cotizaciones || {}).map(q => q.num) : Object.values(p.cobros).map(c => c.recibo);
+    return ini + String(1 + Math.max(0, ...usados.filter(n => n && n.startsWith(ini)).map(n => parseInt(n.slice(ini.length), 10) || 0))).padStart(3, '0');
+  }
+  function reporte(p, mes) {
+    const enMes = f => !!f && f.startsWith(mes), suma = l => l.reduce((o, c) => { o[c.moneda] = cent((o[c.moneda] || 0) + c.monto); return o; }, {}), cli = i => (p.clientes[i] || {}).nombre || 'Sin cliente';
+    const cob = Object.entries(p.cobros).map(([id, c]) => ({ id, ...c, nombre: cli(c.cliente) })), por = (k) => (a, b) => a[k].localeCompare(b[k]);
+    const recibidos = cob.filter(c => enMes(c.pagado)).sort(por('pagado')), pendientes = cob.filter(c => !c.pagado && enMes(c.fecha)).sort(por('fecha'));
+    const equipo = {};
+    for (const u of Object.keys(p.usuarios)) { const t = Object.values(p.tareas).filter(x => esDe(x, u) && enMes(x.fecha)); equipo[u] = { nombre: p.usuarios[u].nombre, total: t.length, hechas: t.filter(x => avanceTarea(x) === 1).length, pct: promedio(t) }; }
+    const cot = Object.values(p.cotizaciones || {}).filter(q => enMes(q.fecha)), acep = cot.filter(q => q.estado === 'Aceptada');
+    return { mes, recibidos, pendientes, recibido: suma(recibidos), pendiente: suma(pendientes), vencido: suma(pendientes.filter(c => c.fecha < hoy())), equipo,
+      proyectos: Object.values(p.proyectos).filter(x => enMes(x.fecha)).map(x => ({ nombre: x.nombre, cliente: cli(x.cliente), estado: x.estado })),
+      clientesNuevos: Object.values(p.clientes).filter(c => c.etapa === 'Cliente' && enMes(c.desde)).map(c => c.nombre),
+      cotizaciones: { hechas: cot.length, aceptadas: acep.length, total: suma(acep.map(q => ({ moneda: q.moneda, monto: totales(q).total }))) } };
   }
 
   /* ---------- Qué atender primero ---------- */
@@ -307,7 +367,16 @@ const RF = (() => {
     return l.sort((x, y) => x.ts - y.ts || (x.clave < y.clave ? -1 : 1));
   }
 
-  return { id, copia, recordatorios, camposAvance, nuevoRecordatorio, aplicar, avisosEntre, horarios, horaTxt, hoy, aISO, deISO, sumaDias, faltan, lunes, mesSiguiente, igual, fusionar, lee, guarda, doc, cambiar, pendiente, conexion, conectar, desconectar, sincronizar, traerChat, mesChat, verificar, ponerClave, claveDePrueba, avanceTarea, avanceHoy, tareasDeHoy, tareasSemana, promedio, avanceProyecto, marcarPagado, pendientes, esDe, semilla,
+  // Contenido de los correos: v lo de mañana, m lo de hoy, c lo que falta.
+  function resumen(p, u, tipo) {
+    const h = hoy(), man = sumaDias(h, 1), rec = recordatorios(p, u), t = tareasDeHoy(p, u), o = Object.keys(p.usuarios).find(x => x !== u);
+    const it = x => ({ titulo: x.titulo, detalle: x.detalle, hora: x.hora ? horaTxt(x.hora) : '', atrasado: x.fecha < h });
+    const items = tipo === 'v' ? rec.filter(x => x.fecha === man).map(it) : tipo === 'm' ? rec.filter(x => x.fecha <= h).map(it)
+      : t.filter(x => avanceTarea(x) < 1).map(x => ({ titulo: x.titulo, detalle: falta(x).slice(x.titulo.length + 2), hora: '', atrasado: x.fecha < h, pct: Math.floor(avanceTarea(x) * 100 + 1e-9) }));
+    return { tipo, fecha: tipo === 'v' ? man : h, items, pct: promedio(t), otro: { nombre: p.usuarios[o].nombre, pct: avanceHoy(p, o) } };
+  }
+
+  return { empresa, totales, siguienteNum, reporte, resumen, enMs, id, copia, recordatorios, camposAvance, nuevoRecordatorio, aplicar, avisosEntre, horarios, horaTxt, hoy, aISO, deISO, sumaDias, faltan, lunes, mesSiguiente, igual, fusionar, lee, guarda, doc, cambiar, pendiente, conexion, conectar, desconectar, sincronizar, traerChat, mesChat, verificar, ponerClave, claveDePrueba, avanceTarea, avanceHoy, tareasDeHoy, tareasSemana, promedio, avanceProyecto, marcarPagado, pendientes, esDe, semilla,
     panel: () => doc('panel').local, estado: () => estado, escuchar: f => { alCambiar = f; } };
 })();
 if (typeof module !== 'undefined') module.exports = RF;
